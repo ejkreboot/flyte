@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d1116">
+<title>SFO 28L — Global 6000 approach</title>
+<meta name="claude:search" content="A cockpit-only flight simulator: fly a Bombardier Global 6000 business jet down the ILS to runway 28L at San Francisco, by day, at golden hour or at night, over the Bay with its bridges and city lights, from a lit 3D flight deck with live displays, sun glare and shadows. Glass-cockpit PFD with V-speed bugs, nav map with vertical profile, EICAS, stall warning, GPWS callouts and a graded landing report. Tilt the phone in landscape as a yoke, drag to fly, or use a keyboard or gamepad.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=Roboto+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#eef2f5;--dim:#93a0ab;--glass:rgba(13,17,22,.86);--line:rgba(255,255,255,.12);--cyan:#36dcff;--orange:#e8542b;--green:#3ef07a;--amber:#ffbf1f;
+  --sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0d1116;color:var(--ink);overflow:hidden;font:16px/1.4 "Barlow Semi Condensed",system-ui,sans-serif;
+  touch-action:none;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+canvas{display:block;position:absolute}
+#view{left:0;top:0}
+#frame{left:0;top:0;pointer-events:none}
+#panel{bottom:0}
+.strip{position:absolute;top:0;bottom:0;display:flex;gap:6px;padding:8px 6px;z-index:5;pointer-events:none}
+.strip>*{pointer-events:auto}
+#left{left:0;padding-left:calc(6px + var(--sl));flex-direction:column;flex-wrap:wrap;align-content:flex-start;justify-content:flex-end;width:calc(118px + var(--sl))}
+#right{right:0;padding-right:calc(6px + var(--sr));width:calc(128px + var(--sr))}
+.col{display:flex;flex-direction:column;gap:6px;justify-content:flex-end}
+button{font:600 13px/1.05 "Barlow Semi Condensed",system-ui,sans-serif;color:var(--ink);background:rgba(28,33,40,.78);border:1px solid rgba(255,255,255,.18);
+  border-radius:9px;min-height:44px;min-width:50px;padding:4px 6px;cursor:pointer;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);touch-action:none}
+button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button small{display:block;font-size:11px;font-weight:500;color:var(--dim);margin-top:2px}
+button.on{border-color:var(--green);color:var(--green)}
+button.warn{border-color:var(--amber);color:var(--amber)}
+button.hot{background:rgba(232,84,43,.88);border-color:#ff9b7d}
+#left button{width:50px;height:50px}
+#gearBtn{height:104px!important;font-size:14px}
+#gearBtn .lt{display:flex;gap:3px;justify-content:center;margin-top:6px}
+#gearBtn .lt i{width:9px;height:9px;border-radius:2px;background:#333;display:block}
+#gearBtn .lt i.g{background:var(--green)} #gearBtn .lt i.r{background:#ff3b30}
+#lever{position:relative;width:58px;border-radius:12px;background:rgba(20,24,30,.72);border:1px solid rgba(255,255,255,.16);touch-action:none;cursor:ns-resize}
+#lever .slot{position:absolute;left:50%;top:14px;bottom:14px;width:6px;margin-left:-3px;border-radius:3px;background:#05070a}
+#lever .det{position:absolute;left:4px;right:4px;font:600 10px "Roboto Condensed",sans-serif;color:var(--dim);border-top:1px solid rgba(255,255,255,.25);padding-top:1px;text-align:left}
+#lever .knob{position:absolute;left:5px;right:5px;height:30px;margin-top:-15px;border-radius:8px;background:linear-gradient(#c9ced3,#7f878f);box-shadow:0 2px 6px rgba(0,0,0,.6);
+  color:#111;font:700 11px "Roboto Condensed",sans-serif;display:flex;align-items:center;justify-content:center}
+#lever.at .knob{background:linear-gradient(#9ff3c0,#3fae6b)}
+#top{position:absolute;top:calc(6px);left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:6}
+#top button{min-height:34px;height:34px;font-size:12px;padding:0 10px;background:rgba(20,24,30,.6)}
+#prompt{position:absolute;top:46px;left:50%;transform:translateX(-50%);z-index:4;font:600 15px "Barlow Semi Condensed",sans-serif;color:var(--ink);
+  background:rgba(10,14,18,.62);border:1px solid var(--line);border-radius:999px;padding:4px 14px;white-space:nowrap;pointer-events:none;transition:opacity .3s}
+#prompt:empty{opacity:0}
+#toast{position:absolute;top:84px;left:50%;transform:translateX(-50%);z-index:7;font:600 14px "Barlow Semi Condensed",sans-serif;background:rgba(232,84,43,.92);
+  border-radius:10px;padding:6px 12px;max-width:80vw;text-align:center;opacity:0;transition:opacity .4s;pointer-events:none}
+#sop{position:absolute;left:calc(124px + var(--sl));top:8px;z-index:4;background:rgba(10,14,18,.7);border:1px solid var(--line);border-radius:10px;padding:6px 10px;
+  font:500 13px/1.35 "Barlow Semi Condensed",sans-serif;min-width:170px;display:none;pointer-events:none}
+#sop b{display:block;font-weight:700;color:var(--cyan);margin-bottom:2px}
+#sop div{display:flex;justify-content:space-between;gap:12px}
+#sop .ok{color:var(--green)} #sop .no{color:var(--amber)}
+#yokeDot{position:absolute;width:56px;height:56px;border-radius:50%;border:2px solid rgba(255,255,255,.5);margin:-28px 0 0 -28px;pointer-events:none;display:none;z-index:3}
+#yokeDot.kb{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 56' fill='rgba(255,255,255,.55)'%3E%3Ccircle cx='28' cy='28' r='1.6'/%3E%3Ccircle cx='35' cy='28' r='1.3'/%3E%3Ccircle cx='42' cy='28' r='1.3'/%3E%3Ccircle cx='49' cy='28' r='1.3'/%3E%3Ccircle cx='21' cy='28' r='1.3'/%3E%3Ccircle cx='14' cy='28' r='1.3'/%3E%3Ccircle cx='7' cy='28' r='1.3'/%3E%3Ccircle cx='28' cy='35' r='1.3'/%3E%3Ccircle cx='28' cy='42' r='1.3'/%3E%3Ccircle cx='28' cy='49' r='1.3'/%3E%3Ccircle cx='28' cy='21' r='1.3'/%3E%3Ccircle cx='28' cy='14' r='1.3'/%3E%3Ccircle cx='28' cy='7' r='1.3'/%3E%3C/svg%3E") center/52px 52px no-repeat}
+#ktip{position:fixed;z-index:30;display:none;pointer-events:none;white-space:nowrap;padding:2px 8px;border-radius:6px;background:rgba(13,17,22,.86);border:1px solid rgba(255,255,255,.12);color:#eef2f5;font:600 13px/1.3 'Barlow Semi Condensed','Roboto Condensed',system-ui,sans-serif}
+.kbtip{margin-left:8px;padding:0 5px;border-radius:4px;background:rgba(255,255,255,.16);font:600 12px/1.3 "Roboto Condensed",system-ui,sans-serif;color:#fff}
+#yokeDot i{position:absolute;width:16px;height:16px;border-radius:50%;background:rgba(54,220,255,.9);left:50%;top:50%;margin:-8px 0 0 -8px}
+.overlay{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px calc(12px + var(--sr)) 12px calc(12px + var(--sl));
+  background:linear-gradient(90deg,rgba(8,11,15,.82),rgba(8,11,15,.45));overflow:auto;touch-action:pan-y}
+.overlay[hidden]{display:none}
+.card{width:min(980px,100%);max-height:100%;overflow:auto;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px 26px;padding:18px 22px;
+  background:var(--glass);border:1px solid var(--line);border-radius:18px;touch-action:pan-y}
+h1{margin:0;font-size:clamp(32px,6vw,52px);line-height:1.02;font-weight:700;letter-spacing:.01em}
+h1 span{color:var(--orange)}
+.sub{color:var(--dim);margin:4px 0 12px;font-size:16px}
+.opt{margin:0 0 10px}
+.opt label{display:block;font-size:13px;color:var(--dim);margin-bottom:4px}
+.seg{display:flex;flex-wrap:wrap;gap:5px}
+.seg button{min-height:38px;font-size:14px;padding:4px 10px;background:rgba(255,255,255,.05)}
+.seg button[aria-pressed=true]{border-color:var(--cyan);color:var(--cyan);background:rgba(54,220,255,.1)}
+.fly{width:100%;min-height:56px;font-size:22px;font-weight:700;background:var(--orange);border-color:#ff9b7d;margin-top:6px;border-radius:12px}
+.vcard{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:4px 0 12px}
+.vcard div{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:10px;padding:6px 8px}
+.vcard b{display:block;font:700 22px "Roboto Condensed",sans-serif;color:var(--cyan)}
+.vcard span{font-size:12px;color:var(--dim)}
+.notes{font-size:14px;color:var(--dim);margin:0}
+.notes li{margin-bottom:3px}
+.keys{font-size:13px;color:var(--dim);columns:2;column-gap:16px;margin:8px 0 0;padding:0;list-style:none}
+.keys kbd{font:600 12px "Roboto Condensed",sans-serif;color:var(--ink);background:rgba(255,255,255,.1);border-radius:4px;padding:0 5px}
+.toggles{display:flex;flex-wrap:wrap;gap:5px}
+#report .card{grid-template-columns:minmax(0,0.8fr) minmax(0,1.2fr)}
+.grade{font:700 96px/1 "Barlow Semi Condensed",sans-serif;color:var(--green)}
+.grade.F,.grade.X{color:#ff5a4a} .grade.C,.grade.D{color:var(--amber)}
+.rows div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:3px 0;font-size:15px}
+.rows div span:last-child{font-weight:600;text-align:right}
+.rows .good{color:var(--green)} .rows .bad{color:#ff7a6a} .rows .meh{color:var(--amber)}
+.rows h3{margin:10px 0 2px;font-size:14px;color:var(--cyan);font-weight:700}
+#prof{width:100%;height:170px;position:static;border-radius:10px;background:#0b0f14;margin-top:6px}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.btnrow button{flex:1 1 140px;min-height:48px;font-size:16px}
+#rotate{position:fixed;inset:0;z-index:50;background:#0d1116;display:none;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:20px}
+#loading{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;background:#0d1116;font-size:18px;color:var(--dim)}
+#loading b{font-size:34px;color:var(--ink)}
+@media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
+@media (max-height:520px){
+  .card{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:12px 14px;gap:8px 16px}
+  h1{font-size:34px}.sub{margin-bottom:6px;font-size:14px}.opt{margin-bottom:6px}.seg button{min-height:34px;font-size:13px;padding:3px 8px}
+  .fly{min-height:46px;font-size:19px}.vcard b{font-size:18px}.keys{display:none}.grade{font-size:64px}
+}
+@media (max-width:640px) and (min-height:521px){.card,#report .card{grid-template-columns:minmax(0,1fr)}}
+#holdBanner{position:absolute;top:84px;left:50%;transform:translateX(-50%);z-index:6;font:700 16px "Barlow Semi Condensed",sans-serif;letter-spacing:.06em;color:#fff;background:rgba(13,17,22,.82);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:5px 14px;pointer-events:none}
+#holdBanner small{font-weight:500;letter-spacing:0;color:var(--dim);margin-left:8px}
+#holdBanner[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){#prompt,#toast{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="Cockpit view out the windshield"></canvas>
+<canvas id="frame"></canvas>
+<canvas id="panel" aria-label="Instrument panel"></canvas>
+<div id="yokeDot"><i></i></div>
+<div id="prompt"></div>
+<div id="toast"></div>
+<div id="holdBanner" hidden>PAUSED <small>Shift+P to resume · Esc for the menu</small></div>
+<div id="sop"></div>
+<div id="top">
+  <button id="menuBtn" aria-label="Pause and menu">❚❚ Menu</button>
+  <button id="sopBtn">SOP</button>
+  <button id="apBtn">AP</button>
+  <button id="fdBtn" class="on">FD</button>
+  <button id="viewBtn" aria-label="Change cockpit view">View: panel</button>
+  <button id="calBtn" aria-label="Center the yoke">Center</button>
+  <button id="rngBtn">Map 10</button>
+</div>
+<div id="left" class="strip">
+  <button id="gearBtn" aria-label="Landing gear lever">GEAR<small id="gearTxt">UP</small><span class="lt"><i></i><i></i><i></i></span></button>
+  <button id="ldgBtn">LDG<small>LT</small></button>
+  <button id="flapUp" aria-label="Retract flaps">FLAP<small>▲</small></button>
+  <button id="flapDn" aria-label="Extend flaps">FLAP<small>▼</small></button>
+  <button id="sbBtn">SPD<small>BRK</small></button>
+  <button id="trimUp" aria-label="Trim nose up">TRIM<small>NOSE UP</small></button>
+  <button id="trimDn" aria-label="Trim nose down">TRIM<small>NOSE DN</small></button>
+</div>
+<div id="right" class="strip">
+  <div id="lever" aria-label="Thrust levers" role="slider" aria-valuemin="0" aria-valuemax="100" tabindex="0">
+    <div class="slot"></div>
+    <div class="det" style="top:12px">TO/GA</div><div class="det" id="clbDet">CLB</div><div class="det" style="bottom:2px">IDLE</div>
+    <div class="knob" id="knob">--</div>
+  </div>
+  <div class="col">
+    <button id="togaBtn">TOGA</button>
+    <button id="atBtn">A/T</button>
+    <button id="revBtn">REV</button>
+    <button id="brkBtn">BRAKE</button>
+  </div>
+</div>
+
+<div id="menu" class="overlay" hidden>
+  <div class="card">
+    <div>
+      <h1>SFO <span>28L</span></h1>
+      <p class="sub">Global 6000 · ILS approach into San Francisco</p>
+      <div class="opt"><label>Start</label><div class="seg" data-k="start">
+        <button data-v="far">10 NM · configure</button><button data-v="near">4 NM · stabilized</button></div></div>
+      <div class="opt"><label>Time</label><div class="seg" data-k="time">
+        <button data-v="day">Day</button><button data-v="golden">Golden hour</button><button data-v="night">Night</button></div></div>
+      <div class="opt"><label>Weather</label><div class="seg" data-k="weather">
+        <button data-v="clear">Clear</button><button data-v="marine">Marine layer · OVC 900</button><button data-v="haze">Haze</button></div></div>
+      <div class="opt"><label>Wind (magnetic)</label><div class="seg" data-k="wind">
+        <button data-v="calm">Calm</button><button data-v="w1">290° 10 kt</button><button data-v="w2">320° 18G28</button></div></div>
+      <div class="opt"><label>Landing weight</label><div class="seg" data-k="weight">
+        <button data-v="62000">62,000 lb</button><button data-v="70000">70,000 lb</button><button data-v="78600">78,600 lb (MLW)</button></div></div>
+    </div>
+    <div>
+      <div class="opt"><label>Approach speeds</label><div class="vcard" id="vcard"></div></div>
+      <div class="opt"><label>Cockpit</label><div class="seg" data-k="view">
+        <button data-v="3d">3D flight deck</button><button data-v="glass">Glass panel (large instruments)</button></div></div>
+      <div class="opt"><label>Interior</label><div class="seg" data-k="trim">
+        <button data-v="cream">Cream leather</button><button data-v="tan">Tan leather</button></div></div>
+      <div class="opt"><label>Controls</label><div class="seg" data-k="ctl">
+        <button data-v="tilt">Tilt yoke</button><button data-v="touch">Drag yoke</button><button data-v="keys">Keyboard / pad</button></div></div>
+      <div class="opt"><label>Assists</label><div class="toggles">
+        <div class="seg" data-k="autoTrim"><button data-v="1">Auto-trim</button></div>
+        <div class="seg" data-k="autoRudder"><button data-v="1">Auto rudder</button></div>
+        <div class="seg" data-k="invert"><button data-v="1">Invert pitch</button></div>
+        <div class="seg" data-k="voice"><button data-v="1">Voice callouts</button></div></div></div>
+      <button class="fly" id="flyBtn">Fly</button>
+      <p style="margin:8px 0 0;font-size:14px"><a href="tower/index.html" style="color:var(--cyan)">Work SFO Tower instead: ground and local control →</a></p>
+      <ul class="keys">
+        <li><kbd>↑↓←→</kbd> yoke: hold = 1 detent, tap-tap-hold = 2, tap-tap-tap-hold = 3; springs back to center when let go (↓ = pull)</li><li><kbd>C</kbd> center yoke</li><li><kbd>=</kbd> <kbd>−</kbd> thrust</li>
+        <li><kbd>F</kbd>/<kbd>V</kbd> flaps down / up</li><li><kbd>G</kbd> gear</li>
+        <li><kbd>Q</kbd> <kbd>E</kbd> rudder</li><li><kbd>Home</kbd>/<kbd>End</kbd> trim nose down / up</li>
+        <li><kbd>Space</kbd> brakes · <kbd>P</kbd> parking brake</li><li><kbd>R</kbd> reverse (hold)</li>
+        <li><kbd>/</kbd> speed brake</li><li><kbd>T</kbd> A/T · <kbd>Enter</kbd> TOGA</li>
+        <li><kbd>L</kbd> landing lights · <kbd>M</kbd> HUD down / stowed</li><li><kbd>A</kbd> autopilot · <kbd>Y</kbd> yaw damper</li><li><kbd>H</kbd> HDG · <kbd>N</kbd> NAV · <kbd>Z</kbd> APPR</li><li><kbd>X</kbd> FLC · <kbd>U</kbd> ALT · <kbd>I</kbd> VS</li><li><kbd>J</kbd><kbd>K</kbd> HDG bug · <kbd>S</kbd><kbd>W</kbd> ALT bug · <kbd>9</kbd><kbd>0</kbd> SPD bug (Shift = fine)</li><li><kbd>D</kbd> autobrake</li><li><kbd>O</kbd> cockpit view</li><li><kbd>Right-drag</kbd> look around</li><li><kbd>Esc</kbd> pause (menu) · <kbd>Shift</kbd>+<kbd>P</kbd> pause in the cockpit</li>
+      </ul>
+      <p style="font-size:11px;color:var(--dim);margin:8px 0 0">Terrain: USGS 3D Elevation Program. Aerial photos: USGS The National Map orthoimagery / USDA NAIP. Both public domain. Airport and skyline map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap contributors</a> (ODbL). Cockpit voices are AI-generated (OpenAI gpt-audio).</p>
+    </div>
+  </div>
+</div>
+
+<div id="report" class="overlay" hidden>
+  <div class="card">
+    <div>
+      <div class="grade" id="rGrade">A</div>
+      <div id="rTitle" style="font-size:20px;font-weight:700"></div>
+      <div id="rSub" class="sub"></div>
+      <canvas id="prof"></canvas>
+      <div class="btnrow"><button class="hot" id="againBtn">Fly again</button><button id="toBtn">Take off from 28L</button><button id="setBtn">Settings</button></div>
+    </div>
+    <div class="rows" id="rRows"></div>
+  </div>
+</div>
+<div id="rotate">Turn your phone sideways.<br>The cockpit is built for landscape.</div>
+<div id="loading"><b>SFO 28L</b><span id="loadTxt">Loading scenery…</span></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="data.js"></script>
+<script src="fdm.js"></script>
+<script src="world.js"></script>
+<script src="airport.js"></script>
+<script src="skyline.js"></script>
+<script src="panel.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="avionics.js"></script>
+<script src="cockpit.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

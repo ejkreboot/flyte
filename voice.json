@@ -1,0 +1,125 @@
+{
+"source": "AI-generated voices (OpenAI gpt-audio via OpenRouter), made for this sim",
+"clips": {
+"Sink rate": [
+0,
+0.96
+],
+"Pull up": [
+1.05,
+1.04
+],
+"Too low, gear": [
+2.2,
+1.8
+],
+"Too low, flaps": [
+4.11,
+1.98
+],
+"Glideslope": [
+6.2,
+1.14
+],
+"Bank angle": [
+7.45,
+1.26
+],
+"No takeoff configuration": [
+8.82,
+2.14
+],
+"Approaching minimums": [
+11.07,
+2.01
+],
+"Minimums": [
+13.19,
+1.01
+],
+"One thousand": [
+14.31,
+1.09
+],
+"Five hundred": [
+15.51,
+1.18
+],
+"One hundred": [
+16.8,
+1.09
+],
+"Fifty": [
+18.0,
+0.76
+],
+"Forty": [
+18.87,
+0.74
+],
+"Thirty": [
+19.72,
+0.72
+],
+"Twenty": [
+20.55,
+0.72
+],
+"Ten": [
+21.38,
+0.68
+],
+"Thrust set": [
+22.17,
+0.97
+],
+"Eighty knots": [
+23.25,
+0.92
+],
+"Sixty knots": [
+24.28,
+1.3
+],
+"V one": [
+25.69,
+0.95
+],
+"Rotate": [
+26.75,
+0.79
+],
+"V two": [
+27.65,
+0.91
+],
+"Positive rate": [
+28.67,
+0.86
+],
+"Glideslope alive": [
+29.64,
+1.31
+],
+"Stable": [
+31.06,
+0.73
+],
+"Not stable": [
+31.9,
+0.99
+],
+"Spoilers deployed": [
+33.0,
+1.35
+],
+"Two reversers": [
+34.46,
+1.3
+],
+"Go around, flaps": [
+35.87,
+1.75
+]
+}
+}
