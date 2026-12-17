@@ -143,12 +143,11 @@ const APT_BB = { a0: -140, a1: 4700, l0: -560, l1: 2750 };
 // ---------- SFO from OpenStreetMap (airport.json, ODbL; baked by model/build_airport.py) ----------
 // All coordinates in the runway frame. Replaces the hand-drawn boundary, taxiways and aprons when it loads.
 let APT = null;
-function loadAirport(url, photoUrl) {
+function loadAirport(url) {
   const json = fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  const photo = new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = photoUrl; });
-  return Promise.all([json, photo]).then(([j, im]) => {
+  return json.then((j) => {
     if (!j || !j.boundary) { console.warn("airport.json did not load; using the simple airport"); return false; }
-    APT = j; APT.img = im;
+    APT = j; APT.img = null;   // the photo comes from ground.js
     AIRPORT_W.length = 0; for (const p of j.boundary) AIRPORT_W.push(rw(p[0], p[1]));
     const as = j.boundary.map((p) => p[0]), ls = j.boundary.map((p) => p[1]);
     Object.assign(APT_BB, { a0: Math.min(...as) - 5, a1: Math.max(...as) + 5, l0: Math.min(...ls) - 5, l1: Math.max(...ls) + 5 });

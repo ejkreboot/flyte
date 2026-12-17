@@ -18,6 +18,7 @@ const WINDS = { calm: { dir: 0, spd: 0, gust: 0, turb: 0.3 }, w1: { dir: 290, sp
 // ---------------- three ----------------
 const viewC = $("view"), frameC = $("frame"), panelC = $("panel");
 const renderer = new THREE.WebGLRenderer({ canvas: viewC, antialias: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 2));
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, 2, 0.5, 400000);
@@ -966,6 +967,8 @@ function frame(now, manual) {
     if (!s.wow && G.rec.td && s.airTime > 3 && G.mode === "approach" && s.ra > 50) { G.rec = Object.assign(newRecord(), { goaround: G.rec.goaround + 1, trace: G.rec.trace }); G.calls = {}; }
   }
   if (s && s.crashed && !G.shownReport) { G.reportT += dt; if (G.reportT > 1.8) showReport(); }
+  // the scenery is lit in linear light and goes through the same filmic output as the flight deck
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMappingExposure = world ? world.exposure : 1;
   if (!s) { renderer.render(scene, camera); return; }
   // instruments
   const e = FDM.euler(s.q), ils = ilsData();
@@ -1069,7 +1072,7 @@ Avionics.bind({
 });
 function boot() {
   const steps = [
-    () => { $("loadTxt").textContent = "Loading the terrain and aerial photos…"; return Promise.all([Wd.loadTerrain("terrain.png"), Wd.loadImagery("ortho_far.jpg", "ortho_near.jpg", "lights.png"), Wd.loadAirport("airport.json", "airport_photo.jpg"), Wd.loadSkyline("skyline.json"), window.AirportOSM ? AirportOSM.loadJets("airliners.gltf.json") : false]); },
+    () => { $("loadTxt").textContent = "Loading the terrain and aerial photos…"; return Promise.all([Wd.loadTerrain("terrain.png"), Wd.loadImagery("ortho_far.jpg", "ortho_near.jpg", "lights.png"), Wd.loadAirport("airport.json").then(() => Ground.load(isTouch)), Wd.loadSkyline("skyline.json"), window.AirportOSM ? Jets.load("airliners.gltf.json") : false]); },
     () => { $("loadTxt").textContent = "Building the Bay…"; },
     () => { world = new World(scene, (t) => ($("loadTxt").textContent = "Building " + t + "…")); world.setEnv(S.time, S.weather); },
     () => { $("loadTxt").textContent = "Building the flight deck…"; },

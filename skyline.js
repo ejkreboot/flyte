@@ -60,6 +60,8 @@ function litWindow(eg, x, y, w, h, warm) {
   eg.fillRect(x, y, w, h);
 }
 function facade(style) {
+  const pw = root.Ground && Ground.walls[["glass", "glass", "glass", "stone", "ribbon", "brick"][style]];
+  if (pw) return { tw: pw.tw, th: pw.th, map: pw.map, emi: pw.emi, glass: style <= 2 };
   const S = 512, c = canvas(S, S), g = c.getContext("2d"), e = canvas(S, S), eg = e.getContext("2d");
   eg.fillStyle = "#000"; eg.fillRect(0, 0, S, S);
   const fh = S / 6;                                         // px per floor
@@ -255,7 +257,7 @@ function build(world, group, light) {
   // meshes: per chunk one per facade style plus roofs; masts and crown once
   const night = [], all = [], roofMat = new T.MeshLambertMaterial({ vertexColors: true });
   const mats = styles.map((st) => {
-    const map = ctex(st.c), emissiveMap = ctex(st.e);
+    const map = st.map || ctex(st.c), emissiveMap = st.map ? st.emi : ctex(st.e);
     const mat = st.glass
       ? new T.MeshPhongMaterial({ map, emissiveMap, emissive: 0x000000, vertexColors: true, specular: 0x4a5866, shininess: 45 })
       : new T.MeshLambertMaterial({ map, emissiveMap, emissive: 0x000000, vertexColors: true });

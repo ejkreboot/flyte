@@ -949,14 +949,14 @@ class Cockpit {
   yokeLegends() {
     // the bars by (o, y) in cm: o = outboard of the hub (negative: inboard), y = up the wheel; NOSE + DN / UP read as one line
     const MARKS = [
-      { k: "dn", o: 15.75, y: 9.42 }, { k: "dn", o: 14.75, y: 9.38 }, { k: "up", o: 17.35, y: 7.2 }, { k: "up", o: 16.25, y: 7.3 },
+      { k: "dn", o: 15.75, y: 9.4 }, { k: "dn", o: 14.75, y: 9.4 }, { k: "up", o: 17.35, y: 7.25 }, { k: "up", o: 16.25, y: 7.25 },
       { k: "mstr", o: 18.95, y: 4.9 }, { k: "disc", o: 18.0, y: 3.55 }, { k: "ic", o: 15.3, y: 1.95 }, { k: "rt", o: 14.8, y: 1.55 },
       { k: "fpv", o: -14.95, y: 9.25 }, { k: "cage", o: -14.95, y: 7.05 },
     ];
     // tokens: text, or "^" / "v" / "<" small arrows; h = decal height (m), dy = nudge up the letters (m), dxo = nudge outboard
     // (m), vert = runs along the edge, letter tops toward the button
     const TXT = {
-      dn: { t: ["NOSE", "^", "DN"], h: 0.0050, dy: -0.0004, dxo: 0.0175 }, up: { t: ["NOSE", "v", "UP"], h: 0.0054 }, mstr: { t: ["MSTR"], h: 0.0052, vert: true, dy: 0.0004 },
+      dn: { t: ["NOSE", "^", "DN"], h: 0.0050, dy: -0.0004, dxo: 0.0124 }, up: { t: ["NOSE", "v", "UP"], h: 0.0054 }, mstr: { t: ["MSTR"], h: 0.0052, vert: true, dy: 0.0004 },
       disc: { t: ["DISC"], h: 0.0052 }, ic: { t: ["IC", "<"], h: 0.0046 }, rt: { t: ["R/T", "<"], h: 0.0046 },
       fpv: { t: ["FPV"], h: 0.0058 }, cage: { t: ["CAGE"], h: 0.0058 },
       bomb: { t: ["BOMBARDIER"], h: 0.0102, hub: true, y: 0.0112 }, glob: { t: ["GLOBAL"], h: 0.0175, hub: true, y: -0.004 },

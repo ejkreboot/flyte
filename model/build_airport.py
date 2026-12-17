@@ -15,7 +15,7 @@ Outputs:
                         right of its centreline): boundary, aprons, taxiways, holding positions, stand lead-in lines,
                         buildings (outline, holes, base and top height, kind), jet bridges, AirTrain guideway, tower,
                         fuel tanks, floodlight masts, and the photo's frame. Names are dropped.
-  ../airport_photo.jpg  the photo resampled into the runway frame: column = a, row = l (row 0 = smallest l).
+  ../airport_photo.jpg  no longer used by the sim (build_ground.py makes tex/airport.webp instead): the photo resampled into the runway frame: column = a, row = l (row 0 = smallest l).
 
 Run with Blender:  blender -b --factory-startup --python build_airport.py
 """

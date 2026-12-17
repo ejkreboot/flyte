@@ -1,14 +1,13 @@
 """
-Generic parked airliners for the sim: a twin-engine single-aisle (winglets) and a twin-engine wide-body (raked
-tips), each at two levels of detail. All white, no markings or liveries, not modelled on any one type.
+Generic parked airliners for the sim: a regional jet, a twin-engine single-aisle (both with winglets) and a
+twin-engine wide-body (raked tips), each at two levels of detail. All white, no markings or liveries, not modelled on any one type.
 
     blender -b --factory-startup --python build_airliner.py -- [--preview DIR]
 
-Output ../airliners.gltf.json (glTF with an embedded buffer) with four meshes: narrow_hi, narrow_lo, wide_hi,
-wide_lo. Frame: x forward (nose at +x), y left, z up (exported y-up), origin on the ground below mid-fuselage.
+Output ../airliners.gltf.json (glTF with an embedded buffer) with a _hi and a _lo mesh per type. Frame: x forward (nose at +x), y left, z up (exported y-up), origin on the ground below mid-fuselage.
 Each mesh is one primitive with one material ("narrow" / "wide"): the fuselage carries UVs for a texture drawn in
 the browser (u = tail 0 .. nose 1, v = round the section from the bottom, 0.25 left side, 0.5 top, 0.75 right);
-every other part maps to a plain white texel (0.5, 0.5). COLOR_0 holds each part's colour times ambient occlusion
+every other part has v = 10 * part + a coordinate, see PART, which the paint shader in props.js reads. COLOR_0 holds each part's colour times ambient occlusion
 (ray cast against the whole aircraft and the ground), so a single draw call shades the whole jet.
 """
 import bpy, bmesh, math, os, sys, json, struct, base64, random
@@ -25,6 +24,9 @@ random.seed(5)
 
 # ---------------------------------------------------------------- types (metres)
 TYPES = {
+    "regional": dict(L=31.7, r=1.52, hc=2.95, span=28.6, wle=0.375, cr=5.4, ctip=1.3, sweep=25, dih=5.5, kink=0.36, tc=(0.14, 0.11),
+                   tip="winglet", wlh=1.9, eng_y=0.31, eng_R=0.86, eng_L=3.5, stab=(11.2, 3.2, 1.2, 31), fin=(5.3, 5.0, 1.9, 37),
+                   nose_s=0.11, main_s=0.53, track=5.9, wheel=(0.48, 0.30), bogie=False),
     "narrow": dict(L=38.0, r=1.97, hc=3.55, span=35.8, wle=0.385, cr=6.9, ctip=1.5, sweep=26, dih=5.5, kink=0.36, tc=(0.15, 0.11),
                    tip="winglet", wlh=2.3, eng_y=0.33, eng_R=1.08, eng_L=4.4, stab=(13.0, 3.7, 1.3, 31), fin=(6.0, 5.8, 2.2, 36),
                    nose_s=0.13, main_s=0.53, track=7.6, wheel=(0.56, 0.36), bogie=False),
@@ -33,8 +35,10 @@ TYPES = {
                  nose_s=0.10, main_s=0.52, track=10.8, wheel=(0.66, 0.6), bogie=True),
 }
 COL = {"white": (0.93, 0.935, 0.94), "wing": (0.78, 0.79, 0.80), "dark": (0.10, 0.10, 0.11), "metal": (0.55, 0.56, 0.58),
-       "gear": (0.62, 0.63, 0.64), "tyre": (0.06, 0.06, 0.06), "inlet": (0.72, 0.73, 0.75)}
-WHITE_UV = (0.5, 0.5)
+       "gear": (0.62, 0.63, 0.64), "tyre": (0.06, 0.06, 0.06), "inlet": (0.72, 0.73, 0.75), "fan": (0.5, 0.5, 0.52)}
+PART = {"wing": 10, "wing_low": 20, "winglet": 30, "fin": 40, "stab": 50, "nacelle": 60, "fan": 70, "plain": 80, "belly": 90}
+WHITE_UV = (0.5, PART["plain"] + 0.5)
+BELLY_UV = (0.5, PART["belly"] + 0.5)
 
 
 class Part:
@@ -57,7 +61,7 @@ def fuselage(P, t, hi):
             top = r * (1 - 0.36 * u ** 1.8); bot = -r + 1.42 * r * u ** 1.25; w = r * (1 - 0.88 * u ** 1.3)
             return hc + (top + bot) / 2, max(0.04, (top - bot) / 2), max(0.04, w)
         return hc, r * 1.02, r
-    n_ring = 24 if hi else 10
+    n_ring = 32 if hi else 10
     if hi: ss = [Ln * (1 - math.cos(i / 10 * math.pi / 2)) for i in range(11)] + [Ln + (L - Lt - Ln) * i / 8 for i in range(1, 9)] + [L - Lt + Lt * i / 12 for i in range(1, 13)]
     else: ss = [0, Ln * 0.25, Ln * 0.6, Ln, L * 0.45, L - Lt, L - Lt * 0.5, L]
     ss[0] = 0.02
@@ -80,11 +84,16 @@ def fuselage(P, t, hi):
     for j in range(n_ring): P.face([end, rl[j], rl[j + 1]], "white", [(0.0, .5)] * 3)
     # wing-to-body fairing under the centre section
     xw = L / 2 - t["wle"] * L - t["cr"] * 0.45
-    ellipsoid(P, (xw, 0, hc - r * 0.62), (t["cr"] * 0.85, r * 0.92, r * 0.5), "white", 16 if hi else 8, 6 if hi else 3)
+    ellipsoid(P, (xw, 0, hc - r * 0.62), (t["cr"] * 0.85, r * 0.92, r * 0.5), "white", 20 if hi else 8, 8 if hi else 3, BELLY_UV)
+    if hi:          # aerials along the spine and belly, and the tail cone outlet
+        for fs, up in ((0.22, 1), (0.46, 1), (0.6, 1), (0.3, -1), (0.56, -1)):
+            x = L / 2 - fs * L; z = hc + up * r * 1.0
+            loft(P, [((x, 0, z), 0.42, 0.12, ((-1, 0, 0), (0, 1, 0))), ((x - 0.2, 0, z + up * 0.36), 0.22, 0.12, ((-1, 0, 0), (0, 1, 0)))], 4, "white")
+        zc = sec(L)[0]; cyl(P, (L / 2 - L + 0.25, 0, zc), (L / 2 - L - 0.12, 0, zc), 0.16 * r / 2, 10, "dark")
     return sec
 
 
-def ellipsoid(P, c, rad, col, nu, nv):
+def ellipsoid(P, c, rad, col, nu, nv, uv=WHITE_UV):
     rows = []
     for i in range(nv + 1):
         ph = -math.pi / 2 + math.pi * i / nv; row = []
@@ -93,7 +102,7 @@ def ellipsoid(P, c, rad, col, nu, nv):
             row.append(P.add_v((c[0] + rad[0] * math.cos(ph) * math.cos(th), c[1] + rad[1] * math.cos(ph) * math.sin(th), c[2] + rad[2] * math.sin(ph))))
         rows.append(row)
     for i in range(nv):
-        for j in range(nu): P.face([rows[i][j], rows[i][(j + 1) % nu], rows[i + 1][(j + 1) % nu], rows[i + 1][j]], col)
+        for j in range(nu): P.face([rows[i][j], rows[i][(j + 1) % nu], rows[i + 1][(j + 1) % nu], rows[i + 1][j]], col, [uv] * 4)
 
 
 # ---------------------------------------------------------------- lifting surfaces
@@ -107,7 +116,7 @@ def airfoil(n, tc, camber=0.02):
     return up + lo
 
 
-def loft(P, secs, n, col, cap_tip=True, cap_root=False):
+def loft(P, secs, n, col, cap_tip=True, cap_root=False, part=None, span=None):
     """secs: list of (le_point, chord, tc, axis) where axis = 'h' (chord along -x, thickness z, span y)
     or a frame (chord_dir, thick_dir) for tilted surfaces"""
     loops = []
@@ -116,8 +125,15 @@ def loft(P, secs, n, col, cap_tip=True, cap_root=False):
         loops.append(loop)
     m = len(loops[0])
     for a in range(len(loops) - 1):
-        for j in range(m): P.face([loops[a][j], loops[a][(j + 1) % m], loops[a + 1][(j + 1) % m], loops[a + 1][j]], col)
-    if cap_tip: P.face(list(reversed(loops[-1])), col)
+        for j in range(m):
+            uvs = None
+            if part:                     # u along the span, v = part + chord fraction (the wing's underside is a part of its own)
+                xc = [p[0] for p in airfoil(n, 0.1)] + [1.0]
+                base = PART["wing_low"] if part == "wing" and j >= n else PART[part]
+                f = span or [i / (len(secs) - 1) for i in range(len(secs))]
+                uvs = [(f[a], base + xc[j]), (f[a], base + xc[j + 1]), (f[a + 1], base + xc[j + 1]), (f[a + 1], base + xc[j])]
+            P.face([loops[a][j], loops[a][(j + 1) % m], loops[a + 1][(j + 1) % m], loops[a + 1][j]], col, uvs)
+    if cap_tip: P.face(list(reversed(loops[-1])), col, [(1.0, PART[part] + 0.5)] * m if part else None)
     if cap_root: P.face(loops[0], col)
     return loops
 
@@ -147,7 +163,11 @@ def wing(P, t, side, hi):
     if t["tip"] == "raked":   # extra swept-back tip extension
         y2 = s2; secs[-1] = ((le(tip_y - 3.5) - 1.2, side * (tip_y - 3.5), zr + (tip_y - 3.5 - yr) * dh), chord(tip_y - 3.5) * 0.85, t["tc"][1], H)
         secs.append(((le(tip_y) - 3.6, side * y2, zr + (y2 - yr) * dh + 0.1), t["ctip"] * 0.55, t["tc"][1], H))
-    loops = loft(P, secs, n, "wing", cap_tip=t["tip"] != "winglet")
+    loops = loft(P, secs, n, "wing", cap_tip=t["tip"] != "winglet", part="wing", span=[(s[0][1] * side - yr) / (s2 - yr) for s in secs])
+    if hi:          # flap track fairings under the trailing edge
+        for fy in ((0.24, 0.45, 0.62) if t["span"] < 50 else (0.2, 0.38, 0.52, 0.66)):
+            y = yr + (tip_y - yr) * fy; c = chord(y); x = le(y) - c * 0.86; k = t["cr"] / 6.9
+            ellipsoid(P, (x, side * y, zr + (y - yr) * dh - 0.16 * k), (1.35 * k, 0.17 * k, 0.24 * k), "wing", 10, 6)
     if t["tip"] == "winglet":
         le_t, c_t = secs[-1][0], secs[-1][1]
         cant = R(14); h = t["wlh"]
@@ -156,7 +176,7 @@ def wing(P, t, side, hi):
         for fr in (0.35, 1.0):
             p = (le_t[0] - 0.9 * c_t * fr - 0.15, le_t[1] + side * (h * math.sin(cant) * fr + 0.15), le_t[2] + h * math.cos(cant) * fr)
             wl.append((p, c_t * (1 - 0.6 * fr), 0.09, ((-1, 0, 0), thick)))
-        loft(P, wl, n // 2 if hi else 3, "wing")
+        loft(P, wl, n // 2 if hi else 3, "white", part="winglet")
     return le, chord, zr, dh, yr
 
 
@@ -167,22 +187,26 @@ def tail(P, t, hi):
     for side in (1, -1):
         y0 = r * 0.25; y1 = span / 2
         secs = [((xs, side * y0, zs), cr, 0.11, H), ((xs - (y1 - y0) * math.tan(R(sw)), side * y1, zs + (y1 - y0) * math.tan(R(6))), ct, 0.09, H)]
-        loft(P, secs, n, "white")
+        loft(P, secs, n, "wing", part="stab")
     h, fcr, fct, fsw = t["fin"]
     xf = L / 2 - L * 0.78; zf = hc + r * 0.7
     V = ((-1, 0, 0), (0, 1, 0))
     secs = [((xf, 0, zf), fcr, 0.11, V), ((xf - h * math.tan(R(fsw)), 0, zf + h), fct, 0.10, V)]
-    loft(P, secs, n, "white")
+    loft(P, secs, n, "white", part="fin")
+    if hi:          # fillet ahead of the fin
+        loft(P, [((xf + fcr * 0.55, 0, zf), fcr * 0.7, 0.05, V), ((xf - h * 0.16 * math.tan(R(fsw)) + 0.1, 0, zf + h * 0.16), fcr * 0.3, 0.05, V)], 6, "white", part="fin", span=[0.0, 0.16])
 
 
 # ---------------------------------------------------------------- engines, pylons, gear
-def lathe(P, prof, c, n, cols):
+def lathe(P, prof, c, n, cols, part=None):
     """prof: list of (dx, radius) along -x from the inlet; rings revolved around the x axis at centre c"""
     rings = []
     for dx, rr in prof:
         rings.append([P.add_v((c[0] - dx, c[1] + rr * math.sin(2 * math.pi * j / n), c[2] + rr * math.cos(2 * math.pi * j / n))) for j in range(n)])
     for a in range(len(rings) - 1):
-        for j in range(n): P.face([rings[a][j], rings[a][(j + 1) % n], rings[a + 1][(j + 1) % n], rings[a + 1][j]], cols[a])
+        for j in range(n):
+            u0, u1, b = prof[a][0] / prof[-1][0], prof[a + 1][0] / prof[-1][0], PART.get(part, 0)
+            P.face([rings[a][j], rings[a][(j + 1) % n], rings[a + 1][(j + 1) % n], rings[a + 1][j]], cols[a], [(u0, b + j / n), (u0, b + (j + 1) / n), (u1, b + (j + 1) / n), (u1, b + j / n)] if part else None)
     return rings
 
 
@@ -190,13 +214,14 @@ def engine(P, t, side, le, chord, zr, dh, yr, hi):
     s2 = t["span"] / 2; y = s2 * t["eng_y"]; Rn, Ln = t["eng_R"], t["eng_L"]
     zw = zr + (y - yr) * dh
     x_in = le(y) + Ln * 0.62; zc = zw - Rn * 1.05
-    c = (x_in, side * y, zc); n = 20 if hi else 8
+    c = (x_in, side * y, zc); n = 28 if hi else 8
     outer = [(0.0, 0.93 * Rn), (0.05 * Ln, Rn), (0.3 * Ln, Rn * 1.01), (0.7 * Ln, 0.9 * Rn), (Ln, 0.72 * Rn)]
     if not hi: outer = [outer[0], outer[2], outer[4]]
-    lathe(P, outer, c, n, ["white"] * (len(outer) - 1))
+    lathe(P, outer, c, n, ["white"] * (len(outer) - 1), "nacelle")
     lathe(P, [(0.0, 0.93 * Rn), (0.03 * Ln, 0.86 * Rn), (0.16 * Ln, 0.84 * Rn)], c, n, ["inlet", "inlet"])
     fan = [P.add_v((c[0] - 0.16 * Ln, c[1] + 0.84 * Rn * math.sin(2 * math.pi * j / n), c[2] + 0.84 * Rn * math.cos(2 * math.pi * j / n))) for j in range(n)]
-    P.face(fan, "dark")
+    P.face(fan, "fan", [(0.5 + 0.5 * math.sin(2 * math.pi * j / n), PART["fan"] + 0.5 + 0.5 * math.cos(2 * math.pi * j / n)) for j in range(n)])
+    if hi: lathe(P, [(0.07 * Ln, 0.01 * Rn), (0.10 * Ln, 0.13 * Rn), (0.16 * Ln, 0.24 * Rn)], c, 14, ["dark", "dark"])       # spinner
     lathe(P, [(Ln, 0.72 * Rn), (Ln * 1.0, 0.55 * Rn), (Ln * 1.12, 0.5 * Rn), (Ln * 1.3, 0.12 * Rn)], c, n, ["dark", "metal", "metal"])
     # pylon from the nacelle top to the wing underside
     pl = [((x_in - 0.25 * Ln, side * y, zc + Rn * 0.85), Ln * 0.95, 0.12, ((-1, 0, 0), (0, 1, 0))),
@@ -223,6 +248,7 @@ def gear(P, t, hi):
     wr, ww = t["wheel"]
     xn = L / 2 - t["nose_s"] * L; nr = wr * 0.62
     cyl(P, (xn, 0, nr), (xn, 0, hc - r * 0.9), 0.12 * r / 2, n, "gear")
+    for s in (1, -1): P.face([P.add_v((xn + dx, s * r * 0.24, hc - r * 0.9 - dz)) for dx, dz in ((0.9, 0), (-0.9, 0), (-0.8, 0.5), (0.8, 0.5))], "white")
     for s in (1, -1): wheel(P, (xn, s * 0.32, nr), nr, 0.26, n)
     xm = L / 2 - t["main_s"] * L
     for side in (1, -1):

@@ -1,8 +1,8 @@
 /*
- * SFO from OpenStreetMap (airport.json, ODbL) and the 1 m aerial photo (airport_photo.jpg, public domain):
+ * SFO from OpenStreetMap (airport.json, ODbL) and the 0.6 m aerial photo (tex/airport.webp, from ground.js, public domain):
  * the ground, taxiway and stand markings, hold-short bars, buildings extruded to their mapped heights with
  * photo roofs and generated walls, jet bridges, the AirTrain guideway, the control tower, fuel tanks,
- * floodlight masts and generic parked airliners. Everything is in the runway frame of the airport group
+ * floodlight masts and the stands for the parked airliners (props.js). Everything is in the runway frame of the airport group
  * (x = a along 28L, z = l to its right). Depends on THREE (r128) and WORLD (data.js); world.js calls it.
  */
 (function (root) {
@@ -66,6 +66,7 @@ function merge(list) {
 
 // ---------- wall textures: one tile per kind (metres covered: tw x th), day colour and night windows ----------
 function facade(kind) {
+  if (root.Ground && Ground.walls[kind]) return Ground.walls[kind];
   const S = 256, c = canvas(S, S), g = c.getContext("2d"), e = canvas(S, S), eg = e.getContext("2d");
   eg.fillStyle = "#000"; eg.fillRect(0, 0, S, S);
   let tw = 12, th = 5;
@@ -118,99 +119,6 @@ function facade(kind) {
   }
   const map = ctex(c, true), emi = ctex(e, true);
   return { map, emi, tw, th };
-}
-
-// ---------- generic airliner, nose toward +x, no markings ----------
-function airliner(L, span, r, fin) {
-  const parts = [], M = (x, y, z, ry, sx, sy, sz) => new T.Matrix4().compose(new T.Vector3(x, y, z), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), ry || 0), new T.Vector3(sx || 1, sy || 1, sz || 1));
-  const yc = r + 1.4;
-  const body = new T.CylinderGeometry(r, r, L * 0.68, 10, 1, true).rotateZ(Math.PI / 2);
-  parts.push([body, M(L * 0.02, yc, 0)]);
-  parts.push([new T.SphereGeometry(r, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2).rotateZ(-Math.PI / 2).scale(1.9, 1, 1), M(L * 0.36, yc, 0)]);
-  parts.push([new T.CylinderGeometry(r * 0.25, r, L * 0.3, 10, 1, true).rotateZ(Math.PI / 2), M(-L * 0.47, yc + r * 0.35, 0)]);
-  const wing = new T.BoxGeometry(L * 0.13, 0.45, span / 2 - r).translate(0, 0, (span / 2 - r) / 2 + r * 0.6);
-  const sweep = 0.48;
-  parts.push([wing, M(L * 0.02, yc - r * 0.55, 0, -sweep)]);
-  parts.push([wing.clone().scale(1, 1, -1), M(L * 0.02, yc - r * 0.55, 0, sweep)]);
-  const stab = new T.BoxGeometry(L * 0.07, 0.3, span * 0.17).translate(0, 0, span * 0.085 + r * 0.2);
-  parts.push([stab, M(-L * 0.53, yc + r * 0.45, 0, -0.6)]);
-  parts.push([stab.clone().scale(1, 1, -1), M(-L * 0.53, yc + r * 0.45, 0, 0.6)]);
-  const finG = new T.BoxGeometry(L * 0.11, fin, 0.45).translate(0, fin / 2, 0), fp = finG.attributes.position;
-  for (let i = 0; i < fp.count; i++) fp.setX(i, fp.getX(i) - fp.getY(i) * 0.75);   // swept back with height
-  finG.computeVertexNormals();
-  parts.push([finG, M(-L * 0.5, yc + r * 0.7, 0)]);
-  const eng = [];
-  for (const s of [-1, 1]) eng.push([new T.CylinderGeometry(r * 0.48, r * 0.42, L * 0.09, 8, 1, true).rotateZ(Math.PI / 2), M(L * 0.08 - span * 0.09, yc - r * 1.15, s * span * 0.17)]);
-  return { body: merge(parts), eng: merge(eng) };
-}
-
-// ---------- authored airliners (model/build_airliner.py -> airliners.gltf.json): two types x two levels of detail ----------
-const JETS = { meshes: null, types: null };
-function loadJets(url) {
-  return new Promise((res) => {
-    if (!T.GLTFLoader) return res(false);
-    new T.GLTFLoader().load(url, (gl) => {
-      const m = {}; gl.scene.traverse((o) => { if (o.isMesh) m[o.name] = o.geometry; });
-      if (!m.narrow_hi || !m.wide_hi) return res(false);
-      JETS.meshes = m; JETS.types = (gl.parser.json.asset.extras || {}).types; res(true);
-    }, undefined, () => res(false));
-  });
-}
-// fuselage paint: u = tail 0 .. nose 1 along x, v = round the section from the bottom (0.25 left side, 0.5 top)
-function fuselageTex(L, r, wide) {
-  const W = 2048, Hh = 512, c = canvas(W, Hh), g = c.getContext("2d");
-  const X = (s) => (1 - s / L) * W, Yv = (v) => v * Hh, circ = 2 * Math.PI * r, mv = (m) => m / circ * Hh, mu = (m) => m / L * W;
-  g.fillStyle = "#ffffff"; g.fillRect(0, 0, W, Hh);
-  g.fillStyle = "#d3d6d9"; g.fillRect(0, 0, W, Yv(0.1)); g.fillRect(0, Yv(0.9), W, Hh - Yv(0.9));      // grey belly
-  g.fillStyle = "rgba(0,0,0,0.05)"; g.fillRect(0, Yv(0.1), W, 2); g.fillRect(0, Yv(0.9) - 2, W, 2);
-  const doors = wide ? [5.6, L * 0.31, L * 0.56, L * 0.79] : [4.4, L * 0.43, L * 0.47, L * 0.84];
-  const small = wide ? [] : [1, 2];                                                                   // over-wing exits
-  const winV = [0.3, 0.7], pitch = wide ? 0.52 : 0.53, ww = 0.27, wh = 0.38;
-  const nearDoor = (s) => doors.some((d) => Math.abs(s - d) < 0.9);
-  g.fillStyle = "#20262d";
-  for (const v of winV) for (let s = 6.4; s < L * 0.86; s += pitch) {
-    if (nearDoor(s)) continue;
-    const x = X(s), y = Yv(v), w = mu(ww), h = mv(wh);
-    g.beginPath(); if (g.roundRect) g.roundRect(x - w / 2, y - h / 2, w, h, Math.min(w, h) * 0.35); else g.rect(x - w / 2, y - h / 2, w, h); g.fill();
-  }
-  // door outlines (both sides), the small ones are over-wing exits
-  g.strokeStyle = "#8f959b"; g.lineWidth = 2;
-  doors.forEach((d, i) => {
-    const dw = small.includes(i) ? 0.6 : 0.9, dh = small.includes(i) ? 1.0 : 1.85;
-    for (const v of winV) { const yc = Yv(v) + (v < 0.5 ? -1 : 1) * mv(dh * 0.25 - 0.2), w = mu(dw), h = mv(dh); g.strokeRect(X(d) - w / 2, yc - h / 2, w, h); }
-  });
-  // windscreen and cockpit side windows: dark panes over the upper nose
-  g.fillStyle = "#15191e";
-  const s0 = 3.0 * r * 0.55, s1 = 3.0 * r * 0.78;
-  for (const [va, vb] of [[0.36, 0.43], [0.44, 0.495], [0.505, 0.56], [0.57, 0.64]]) {
-    g.beginPath(); g.moveTo(X(s0), Yv(va)); g.lineTo(X(s0), Yv(vb)); g.lineTo(X(s1), Yv(vb + (vb > 0.5 ? 0.01 : -0.005))); g.lineTo(X(s1), Yv(va + (va > 0.5 ? 0.005 : -0.01))); g.closePath(); g.fill();
-  }
-  const t = new T.CanvasTexture(c); t.flipY = false; t.anisotropy = 8; return t;
-}
-// parked jets: per type a detailed and a simple instanced mesh; jets near the camera get the detailed one
-const PARK = { sets: [], group: null, tick: 0 };
-function parkJets(g, Y, spots) {
-  const types = JETS.types || { narrow: { L: 38, r: 1.97 }, wide: { L: 64, r: 2.98 } };
-  ["narrow", "wide"].forEach((tn, w) => {
-    const sp = spots[w]; if (!sp.length) return;
-    const ty = types[tn], mat = new T.MeshPhongMaterial({ map: fuselageTex(ty.L, ty.r, w === 1), vertexColors: true, specular: 0x262626, shininess: 38, side: T.DoubleSide });
-    const hi = new T.InstancedMesh(JETS.meshes[tn + "_hi"], mat, sp.length), lo = new T.InstancedMesh(JETS.meshes[tn + "_lo"], mat, sp.length);
-    hi.frustumCulled = lo.frustumCulled = false;
-    const mats = sp.map((s) => new T.Matrix4().compose(new T.Vector3(s[0], Y, s[1]), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), s[2]), new T.Vector3(1, 1, 1)));
-    g.add(hi, lo); PARK.sets.push({ sp, mats, hi, lo });
-  });
-  PARK.group = g; PARK.tick = 0; update(null, true);
-}
-const _v = new T.Vector3();
-function update(cp, force) {
-  if (!PARK.sets.length || (!force && (PARK.tick++ % 6))) return;
-  const near = 450 * 450;
-  if (cp) { _v.copy(cp); PARK.group.worldToLocal(_v); } else _v.set(1e9, 0, 1e9);
-  for (const S of PARK.sets) {
-    let h = 0, l = 0;
-    S.sp.forEach((s, i) => { const d = (s[0] - _v.x) ** 2 + (s[1] - _v.z) ** 2; if (d < near) S.hi.setMatrixAt(h++, S.mats[i]); else S.lo.setMatrixAt(l++, S.mats[i]); });
-    S.hi.count = h; S.lo.count = l; S.hi.instanceMatrix.needsUpdate = S.lo.instanceMatrix.needsUpdate = true;
-  }
 }
 
 // ---------- International Terminal main hall: glass hall under a long gull-wing roof ----------
@@ -328,8 +236,7 @@ function build(world, g, Y) {
   const uvOf = (a, l) => [(a - P.a0) / Wp, 1 - (l - P.l0) / Hp];
   const night = [];
   // ---- ground: the boundary, textured with the photo; aprons glow under the floodlights at night ----
-  const photo = A.img ? new T.Texture(A.img) : null;
-  if (photo) { photo.anisotropy = 8; photo.needsUpdate = true; }
+  const photo = Ground.ready ? Ground.tex.airport : null;
   const gw = 1024, gh = Math.round(1024 * Hp / Wp), glow = canvas(gw, gh), gx = glow.getContext("2d");
   gx.fillStyle = "#000"; gx.fillRect(0, 0, gw, gh);
   const gp = (a, l) => [(a - P.a0) / Wp * gw, (l - P.l0) / Hp * gh];
@@ -344,11 +251,6 @@ function build(world, g, Y) {
   const ix = sgeo.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; }
   sgeo.computeVertexNormals(); const nrm = sgeo.attributes.normal; for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
   const gmat = new T.MeshLambertMaterial({ map: photo, color: photo ? 0xffffff : 0x7a8070, emissiveMap: ctex(glow), emissive: 0 });
-  const nc = canvas(64, 64), nx = nc.getContext("2d"), nd = nx.createImageData(64, 64);
-  for (let i = 0; i < 64 * 64; i++) { const v = 140 + rnd() * 70; nd.data[i * 4] = nd.data[i * 4 + 1] = nd.data[i * 4 + 2] = v; nd.data[i * 4 + 3] = 255; }
-  nx.putImageData(nd, 0, 0);
-  const n2 = canvas(256, 256), n2x = n2.getContext("2d"); n2x.imageSmoothingEnabled = true; n2x.drawImage(nc, 0, 0, 256, 256);
-  const dt = ctex(n2, true);
   // concrete mask (aprons) for the slab joints
   const sw = 2048, sh = Math.round(2048 * Hp / Wp), sc = canvas(sw, sh), sx = sc.getContext("2d");
   sx.fillStyle = "#000"; sx.fillRect(0, 0, sw, sh); sx.fillStyle = "#f00";
@@ -358,33 +260,34 @@ function build(world, g, Y) {
   const surf = new T.CanvasTexture(sc);
   const gl2 = !!document.createElement("canvas").getContext("webgl2");
   gmat.onBeforeCompile = (s) => {
-    s.uniforms.grain = { value: dt }; s.uniforms.surf = { value: surf }; s.uniforms.uSize = { value: new T.Vector2(Wp, Hp) };
-    // close up: fine grain on all paving, 5 m slabs with joints and slab-to-slab tone on the aprons; fades with distance
-    s.fragmentShader = "uniform sampler2D grain;\nuniform sampler2D surf;\nuniform vec2 uSize;\n" + s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
-      float photoL = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-      diffuseColor.rgb *= mix(1.0, texture2D(grain, vUv * 420.0).r * 1.5, 0.22);
+    if (!photo) return;
+    s.uniforms.gDetail = { value: Ground.tex.detail }; s.uniforms.surf = { value: surf }; s.uniforms.uSize = { value: new T.Vector2(Wp, Hp) };
+    // scanned grain by surface; close up, 5 m slabs with joints and slab-to-slab tone on the aprons
+    s.fragmentShader = Ground.GLSL + "\nuniform sampler2D surf;\nuniform vec2 uSize;\n" + s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      float photoL = pow(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), 0.4545);
+      vec2 m = vec2(vUv.x, 1.0 - vUv.y) * uSize;
+      diffuseColor.rgb = surfaceDetail(diffuseColor.rgb, m, 1.0);
       ${gl2 ? `{
-        vec2 m = vec2(vUv.x, 1.0 - vUv.y) * uSize;
         float fw = length(fwidth(m));
-        float nearF = 1.0 - smoothstep(0.06, 0.5, fw);
-        float g2 = texture2D(grain, m * 0.8).r, g3 = texture2D(grain, m * 3.1).r;
-        diffuseColor.rgb *= mix(1.0, 0.8 + 0.28 * g2 + 0.12 * g3, 0.3 * nearF);
         float conc = texture2D(surf, vUv).r * smoothstep(0.44, 0.56, photoL);   // light paving = concrete
         vec2 q = m / 5.0, f = abs(fract(q) - 0.5) * 5.0;
         float d = min(2.5 - f.x, 2.5 - f.y);
         float joint = (1.0 - smoothstep(0.015, 0.015 + fw, d)) * clamp(0.03 / max(fw, 0.03), 0.0, 1.0);
         float h = fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453);
         float slabF = 1.0 - smoothstep(0.12, 0.8, fw);
-        diffuseColor.rgb *= 1.0 - conc * slabF * (joint * 0.16 + (h - 0.5) * 0.06);
+        diffuseColor.rgb *= 1.0 - conc * slabF * (joint * 0.35 + (h - 0.5) * 0.12);
       }` : ""}`);
   };
   night.push([gmat, 0.55, 0.12]);
-  g.add(new T.Mesh(sgeo, gmat));
+  const gmesh = new T.Mesh(sgeo, gmat); gmesh.receiveShadow = true; g.add(gmesh);
   // seawall skirt
   const sk = new Buf();
-  const B = A.boundary;
-  for (let i = 0; i < B.length; i++) { const p = B[i], q = B[(i + 1) % B.length], m = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; sk.quad([p[0], Y, p[1]], [q[0], Y, q[1]], [q[0], -1.5, q[1]], [p[0], -1.5, p[1]], [(q[1] - p[1]) / m, 0, -(q[0] - p[0]) / m]); }
-  g.add(new T.Mesh(sk.geo(), new T.MeshLambertMaterial({ color: 0x8a857a })));
+  const B = A.boundary; let run = 0;
+  // rock revetment sloping out 6 m to the water; O = outward offset at each corner
+  const en = B.map((p, i) => { const q = B[(i + 1) % B.length], m = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(q[1] - p[1]) / m, -(q[0] - p[0]) / m]; });
+  const O = B.map((p, i) => { const a = en[(i + B.length - 1) % B.length], b = en[i], x = a[0] + b[0], y = a[1] + b[1], k = 12 / Math.max(0.8, x * x + y * y); return [x * k, y * k]; });
+  for (let i = 0; i < B.length; i++) { const i1 = (i + 1) % B.length, p = B[i], q = B[i1], m = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; sk.quad([p[0], Y, p[1]], [q[0], Y, q[1]], [q[0] + O[i1][0], -1.2, q[1] + O[i1][1]], [p[0] + O[i][0], -1.2, p[1] + O[i][1]], [(q[1] - p[1]) / m * 0.5, 0.86, -(q[0] - p[0]) / m * 0.5], [run / 7, 1], [(run + m) / 7, 1], [(run + m) / 7, 0], [run / 7, 0]); run += m; }
+  g.add(new T.Mesh(sk.geo(), new T.MeshLambertMaterial(Ground.tex.rock ? { map: Ground.tex.rock, color: 0x7d7a75 } : { color: 0x8a857a })));
 
   // ---- markings: taxi centrelines and stand lead-ins (yellow), hold-short bars ----
   const onRwy = (a, l, m) => Wd.RUNWAYS.some((r) => r.dir === "a" ? a > r.a - m && a < r.a + r.len + m && Math.abs(l - r.l) < r.w / 2 + m : l > r.l - m && l < r.l + r.len + m && Math.abs(a - r.a) < r.w / 2 + m);
@@ -418,21 +321,25 @@ function build(world, g, Y) {
     }
   }
   const mkm = new T.MeshLambertMaterial({ color: 0xe0b23a, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  if (photo) wearPaint(mkm, true);
   const mkMesh = new T.Mesh(mk.geo(), mkm); mkMesh.renderOrder = 1; g.add(mkMesh);
 
   // ---- buildings: walls by kind, roofs from the photo ----
   const kinds = {}, roofs = new Buf(), rimB = new Buf();
+  let nInd = 0;
   for (const b of A.buildings) {
     if (b.lm === "hall") { mainHall(g, b, Y, uvOf, roofs, night); continue; }
-    const k = b.k, y0 = Y + b.b, y1 = Y + b.h;
+    const k = b.k === "industrial" && Ground.walls.industrial2 && nInd++ % 3 === 1 ? "industrial2" : b.k, y0 = Y + b.b, y1 = Y + b.h;
     if (k !== "roof") {
-      const f = kinds[k] || (kinds[k] = { buf: new Buf(), tex: facade(k) }), tw = f.tex.tw, th = f.tex.th;
+      const f = kinds[k] || (kinds[k] = { buf: new Buf(), tex: facade(k) }), W = y1 - y0, fit = f.tex.fit, tw = fit ? f.tex.tw * W / f.tex.th : f.tex.tw;
+      // whole storeys up the wall, whole bays along it
+      const v1 = fit ? 1 : f.tex.fit === undefined ? W / f.tex.th : Math.max(1, Math.round(W / f.tex.th * 4)) / 4;
       for (const ring of [b.o, ...b.x]) {
         let u = 0;
         for (let i = 0; i < ring.length; i++) {
           const p = ring[i], q = ring[(i + 1) % ring.length], ea = q[0] - p[0], el = q[1] - p[1], m = Math.hypot(ea, el);
           if (m < 0.05) continue;
-          const u1 = u + m / tw, v1 = (y1 - y0) / th;
+          const u1 = u + (f.tex.fit === undefined ? m / tw : Math.max(0.25, Math.round(m / tw * 4) / 4));
           f.buf.quad([p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]], [el / m, 0, -ea / m], [u, 0], [u1, 0], [u1, v1], [u, v1]);
           u = u1;
         }
@@ -449,10 +356,22 @@ function build(world, g, Y) {
   }
   for (const k in kinds) {
     const f = kinds[k], m = new T.MeshLambertMaterial({ map: f.tex.map, emissiveMap: f.tex.emi, emissive: 0 });
-    const glow = { terminal: 0.5, office: 0.85, garage: 0.45, industrial: 0.6 }[k] || 0;
+    const glow = { terminal: 0.75, office: 0.85, garage: 0.55, industrial: 0.6, industrial2: 0.6 }[k] || 0;
     night.push([m, glow, glow * 0.15]);
     g.add(new T.Mesh(f.buf.geo(), m));
   }
+  // plant on the larger flat roofs: air handlers and ducts, seen end-on from the approach
+  const plant = new Buf(), pr = (() => { let s = 4711; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+  for (const b of A.buildings) {
+    if (b.k === "roof" || b.k === "garage" || b.k === "hangar" || b.lm) continue;
+    const as = b.o.map((p) => p[0]), ls = b.o.map((p) => p[1]), a0 = Math.min(...as), a1 = Math.max(...as), l0 = Math.min(...ls), l1 = Math.max(...ls), n = Math.min(40, (a1 - a0) * (l1 - l0) / 700);
+    for (let i = 0; i < n; i++) {
+      const a = a0 + pr() * (a1 - a0), l = l0 + pr() * (l1 - l0), w = 2 + pr() * 4, d = 2 + pr() * 3, r = Math.max(w, d);
+      if (![[-r, -r], [r, -r], [r, r], [-r, r]].every(([x, y]) => Wd.inPoly(a + x, l + y, b.o)) || b.x.some((h) => Wd.inPoly(a, l, h))) continue;
+      plant.beam([a - w, l], [a + w, l], d, Y + b.h, Y + b.h + 1.2 + pr() * 1.8, true);
+    }
+  }
+  g.add(new T.Mesh(plant.geo(), new T.MeshLambertMaterial({ color: 0xb4b7b8 })));
   g.add(new T.Mesh(rimB.geo(), new T.MeshLambertMaterial({ color: 0xc3c6c8 })));
   const rm = new T.MeshLambertMaterial({ map: photo, color: photo ? 0xffffff : 0xb0b2b0 });
   g.add(new T.Mesh(roofs.geo(), rm));
@@ -508,23 +427,17 @@ function build(world, g, Y) {
   const verts = []; for (const b of A.buildings) if (b.k === "terminal" || b.k === "hangar") for (const p of b.o) verts.push(p);
   for (const p of A.bridges) verts.push(p[0], p[p.length - 1]);
   const nearB = (q) => { let d = 1e9; for (const v of verts) { const e = (v[0] - q[0]) ** 2 + (v[1] - q[1]) ** 2; if (e < d) d = e; } return d; };
-  const types = JETS.meshes ? null : [airliner(38, 35, 2.0, 7), airliner(64, 61, 3.0, 11)], spots = [[], []];
+  let nReg = 0; const spots = { regional: [], narrow: [], wide: [] };
   for (const s of A.stands) {
     if (rnd() > 0.68) continue;
     const e0 = s[0], e1 = s[s.length - 1], len = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]); if (len < 12) continue;
     const nose = nearB(e0) < nearB(e1) ? 0 : 1, n = nose ? e1 : e0, pr = nose ? s[s.length - 2] : s[1];
     const da = n[0] - pr[0], dl = n[1] - pr[1], L = Math.hypot(da, dl) || 1;
-    const wide = rnd() < (len > 55 ? 0.5 : 0.08) ? 1 : 0, half = wide ? 34 : 21;
-    spots[wide].push([n[0] - da / L * half, n[1] - dl / L * half, Math.atan2(-dl, da)]);
+    const tn = rnd() < (len > 55 ? 0.5 : 0.08) ? "wide" : len < 60 && (nReg += 0.3) >= 1 ? (nReg--, "regional") : "narrow", half = { regional: 18, narrow: 21, wide: 34 }[tn];
+    spots[tn].push([n[0] - da / L * half, n[1] - dl / L * half, Math.atan2(-dl, da)]);
   }
-  if (JETS.meshes) { parkJets(g, Y, spots); return night; }
-  const bodyM = new T.MeshLambertMaterial({ color: 0xf0f1f2, side: T.DoubleSide }), engM = new T.MeshLambertMaterial({ color: 0x9da2a7 });
-  types.forEach((ty, w) => {
-    if (!spots[w].length) return;
-    const bi = new T.InstancedMesh(ty.body, bodyM, spots[w].length), ei = new T.InstancedMesh(ty.eng, engM, spots[w].length);
-    spots[w].forEach((s, i) => { const m = new T.Matrix4().compose(new T.Vector3(s[0], Y, s[1]), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), s[2]), new T.Vector3(1, 1, 1)); bi.setMatrixAt(i, m); ei.setMatrixAt(i, m); });
-    g.add(bi, ei);
-  });
+  if (Jets.meshes) Jets.park(g, Y, spots);
+  g.traverse((o) => { if (o.isMesh && o !== gmesh && !(o.material && o.material.polygonOffset)) o.castShadow = o.receiveShadow = true; });
   return night;
 }
 
@@ -549,5 +462,20 @@ function lights(L, Y, BLU, RED, FL) {
   if (A.tower) L.add(A.tower.a, Y + A.tower.h + 0.5, A.tower.l, RED, 3);
 }
 
-root.AirportOSM = { build, lights, loadJets, update };
+// paint as it wears: thin and grey under the rubber, scuffed everywhere; `paved` also drops it where the photo shows turf
+function wearPaint(mat, paved) {
+  const P = Wd.APT.photo, F = Wd.FWD, R = Wd.RIGHT;
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { gPhoto: { value: Ground.tex.airport }, gDetail: { value: Ground.tex.detail }, gFrame: { value: new T.Vector4(P.a0, P.l0, P.a1 - P.a0, P.l1 - P.l0) }, gRw: { value: new T.Vector4(F[0], F[1], R[0], R[1]) } });
+    s.vertexShader = "varying vec2 vAL; uniform vec4 gRw;\n" + s.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vec2 wp = (modelMatrix * vec4(position, 1.0)).xz; vAL = vec2(dot(wp, gRw.xy), dot(wp, gRw.zw));");
+    s.fragmentShader = "varying vec2 vAL; uniform sampler2D gPhoto, gDetail; uniform vec4 gFrame;\n" + s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      vec2 q = (vAL - gFrame.xy) / gFrame.zw; vec3 under = sRGBToLinear(texture2D(gPhoto, vec2(q.x, 1.0 - q.y))).rgb;
+      ${paved ? "vec3 wide = sRGBToLinear(texture2D(gPhoto, vec2(q.x, 1.0 - q.y), 3.0)).rgb; if ((wide.r - wide.b) / (wide.r + wide.g + wide.b) > 0.10) discard;" : ""}
+      float n = texture2D(gDetail, vAL / 3.1).g + texture2D(gDetail, vAL / 14.0).b - 1.0;
+      float wear = clamp(${paved ? "0.3" : "0.16 + 0.62 * (1.0 - smoothstep(0.04, 0.26, under.g))"} + n * 1.3, 0.05, 0.9);
+      diffuseColor.rgb = mix(diffuseColor.rgb * 0.82, under, wear);`);
+  };
+}
+
+root.AirportOSM = { wearPaint, build, lights };
 })(typeof window !== "undefined" ? window : globalThis);

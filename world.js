@@ -12,7 +12,7 @@ const col = (h) => new T.Color(h);
 // ---------- shaders ----------
 const LIGHT_VS = `
 attribute vec3 color; attribute float size;
-uniform float uScale, uPx, uFog, uIntensity, uMinPx;
+uniform float uScale, uPx, uFog, uIntensity, uMinPx, uGlow;
 varying vec3 vColor; varying float vAlpha;
 #include <common>
 #include <logdepthbuf_pars_vertex>
@@ -20,7 +20,7 @@ void main(){
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float d = max(-mv.z, 1.0);
   gl_Position = projectionMatrix * mv;
-  float ps = size * uScale / d;
+  float ps = size * uScale * uGlow / d;
   float f = exp(-pow(d * uFog, 2.0));
   vAlpha = clamp(0.35 + ps / uMinPx, 0.5, 1.0) * f * uIntensity;
   gl_PointSize = clamp(ps, uMinPx, 48.0) * uPx;
@@ -28,20 +28,20 @@ void main(){
   #include <logdepthbuf_vertex>
 }`;
 const LIGHT_FS = `
-varying vec3 vColor; varying float vAlpha;
+varying vec3 vColor; varying float vAlpha; uniform float uGlow;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main(){
   #include <logdepthbuf_fragment>
   vec2 c = gl_PointCoord - 0.5; float r = length(c) * 2.0;
-  float core = smoothstep(0.55, 0.0, r), glow = smoothstep(1.0, 0.0, r) * 0.45;
+  float core = smoothstep(0.55, 0.0, r), glow = smoothstep(1.0, 0.0, r) * 0.45 * uGlow;
   float a = (core + glow) * vAlpha;
   if (a < 0.01) discard;
   gl_FragColor = vec4(vColor * (0.6 + core * 0.9), a);
 }`;
 const SKY_VS = `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }`;
 const SKY_FS = `
-uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunCol, uMoonDir; uniform float uSunSize, uNight, uHaze;
+uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunCol, uMoonDir; uniform float uSunSize, uNight, uHaze, uAir, uDeck; uniform vec3 uFogCol;
 varying vec3 vDir;
 void main(){
   vec3 d = normalize(vDir);
@@ -56,6 +56,9 @@ void main(){
   float md = max(dot(d, uMoonDir), 0.0);
   c += vec3(0.85,0.88,0.95) * smoothstep(0.99985, 0.99992, md) * uNight;
   c += vec3(0.25,0.3,0.4) * pow(md, 200.0) * 0.4 * uNight;
+  // the same haze that hides the far ground lies along the horizon; under an overcast the whole sky is its grey
+  c = mix(c, uFogCol, 1.0 - exp(-uAir / max(h, 0.004)));
+  c = mix(c, uFogCol * (0.86 + 0.14 * smoothstep(0.5, 0.0, h)), uDeck);
   gl_FragColor = vec4(c, 1.0);
 }`;
 const STAR_VS = `attribute float size; varying float vB; uniform float uPx;
@@ -115,7 +118,7 @@ class Lights {
 }
 function lightMat(minPx, scale) {
   return new T.ShaderMaterial({
-    uniforms: { uScale: { value: scale || 600 }, uPx: { value: 1 }, uFog: { value: 0 }, uIntensity: { value: 1 }, uMinPx: { value: minPx || 1.5 } },
+    uniforms: { uScale: { value: scale || 600 }, uPx: { value: 1 }, uFog: { value: 0 }, uIntensity: { value: 1 }, uGlow: { value: 1 }, uMinPx: { value: minPx || 1.5 } },
     vertexShader: LIGHT_VS, fragmentShader: LIGHT_FS, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
   });
 }
@@ -127,7 +130,8 @@ class World {
     prog("terrain");
     Wd.buildGrid();
     this.root = new T.Group(); scene.add(this.root);
-    this.lightMats = [];
+    this.lightMats = []; this.exposure = 1;
+    this.uSkyHor = { value: new T.Vector3(0.5, 0.6, 0.7) }; this.uWaterT = { value: 0 };
     this.buildSky();
     this.buildTerrain();
     prog("airport");
@@ -136,6 +140,7 @@ class World {
     prog("city");
     this.buildCity();
     this.buildBridges();
+    Ground.build(this.root, this.aptNight);
     this.buildClouds();
     this.sun = new T.DirectionalLight(0xffffff, 1); this.sun.position.set(0, 1, 0);
     this.hemi = new T.HemisphereLight(0xbcd4ff, 0x6b6a55, 0.5);
@@ -143,6 +148,10 @@ class World {
     this.landing = new T.SpotLight(0xfff4e0, 0, 1800, 0.30, 0.5, 1.2);
     scene.add(this.landing, this.landing.target);
     scene.fog = new T.FogExp2(0xc4d6e6, 1.6e-5);
+    // one shadow map over the airport; nothing in it moves, so it is drawn only when the sun changes
+    this.sun.castShadow = true; const sh = this.sun.shadow, sc = sh.camera; sh.mapSize.set(4096, 4096); sh.autoUpdate = false; sh.bias = -0.0006; sh.normalBias = 0.6;
+    sc.left = sc.bottom = -2700; sc.right = sc.top = 2700; sc.near = 100; sc.far = 12000;
+    Ground.linearize(scene);
   }
 
   // ---------------- sky ----------------
@@ -150,7 +159,7 @@ class World {
     this.skyMat = new T.ShaderMaterial({
       uniforms: { uZenith: { value: col(0x2f6fc0) }, uHorizon: { value: col(0xb9d3ea) }, uGround: { value: col(0x7d8a90) },
         uSunDir: { value: new T.Vector3(0, 1, 0) }, uSunCol: { value: col(0xfff2dd) }, uMoonDir: { value: new T.Vector3(0, 1, 0) },
-        uSunSize: { value: 0.00012 }, uNight: { value: 0 }, uHaze: { value: 1 } },
+        uSunSize: { value: 0.00012 }, uNight: { value: 0 }, uHaze: { value: 1 }, uAir: { value: 0 }, uDeck: { value: 0 }, uFogCol: { value: new T.Color() } },
       vertexShader: SKY_VS, fragmentShader: SKY_FS, side: T.BackSide, depthWrite: false, depthTest: false,
     });
     this.sky = new T.Mesh(new T.SphereGeometry(1000, 32, 16), this.skyMat);
@@ -251,25 +260,44 @@ class World {
       if (rnd() < 0.25) { pg.globalAlpha = 0.35; pg.fillRect(x - 1, y, 3, 1); pg.fillRect(x, y - 1, 1, 3); pg.globalAlpha = 1; }
     }
     const lp = tex(pat, true); lp.anisotropy = 8;
+    const GD = Ground.ready ? Ground : null, gi3 = GD ? GD.info : null, v3 = (a) => new T.Vector3(a[0], a[1], a[2]);
     const mat = new T.MeshPhongMaterial({ map: far, specular: 0x8899aa, shininess: 60, emissiveMap: tex(glow), emissive: 0x000000 });
     const dt = tex(noiseCanvas(256, 168, 70, 2), true);
     const nb = new T.Vector4((G.fx[0] - G.x0) / G.size, 1 - (G.fz[1] - G.z0) / G.size, (G.fx[1] - G.fx[0]) / G.size, (G.fz[1] - G.fz[0]) / G.size);
     mat.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { nearMap: { value: near }, waterMap: { value: wt }, detailMap: { value: dt }, lightPat: { value: lp }, nearBox: { value: nb }, waterN: { value: N } });
-      s.fragmentShader = "uniform sampler2D nearMap;\nuniform sampler2D waterMap;\nuniform sampler2D detailMap;\nuniform sampler2D lightPat;\nuniform vec4 nearBox;\nuniform float waterN;\n" + s.fragmentShader
+      Object.assign(s.uniforms, { nearMap: { value: near }, waterMap: { value: wt }, detailMap: { value: dt }, lightPat: { value: lp }, nearBox: { value: nb }, waterN: { value: N }, uSkyHor: this.uSkyHor, uWaterT: this.uWaterT });
+      if (GD) Object.assign(s.uniforms, { midMap: { value: GD.tex.mid }, midMask: { value: GD.tex.mask }, gDetail: { value: GD.tex.detail }, tGain: { value: v3(gi3.gain) }, tOff: { value: v3(gi3.off) },
+        midBox: { value: new T.Vector4((gi3.mid[0] - G.x0) / G.size, 1 - (gi3.mid[1] + gi3.mid[2] - G.z0) / G.size, gi3.mid[2] / G.size, gi3.mid[2] / G.size) } });
+      s.fragmentShader = "uniform sampler2D nearMap;\nuniform sampler2D waterMap;\nuniform sampler2D detailMap;\nuniform sampler2D lightPat;\nuniform vec4 nearBox;\nuniform float waterN;\nuniform vec3 uSkyHor;\nuniform float uWaterT;\n" + (GD ? "uniform sampler2D midMap, midMask; uniform vec3 tGain, tOff; uniform vec4 midBox;\n" + GD.GLSL : "") + s.fragmentShader
         .replace("#include <map_fragment>", `
-          vec4 texelColor = texture2D(map, vUv);
+          vec4 texelColor = texture2D(map, vUv);          // display values here; linear further down
           vec2 nuv = (vUv - nearBox.xy) / nearBox.zw;
           float nf = clamp(min(min(nuv.x, 1.0 - nuv.x), min(nuv.y, 1.0 - nuv.y)) / 0.04, 0.0, 1.0);
           texelColor = mix(texelColor, texture2D(nearMap, nuv), nf);
           vec2 wm = texture2D(waterMap, (vUv * (waterN - 1.0) + 0.5) / waterN).rg;
-          float wa = smoothstep(0.45, 0.62, wm.r);
-          vec3 wcol = mix(vec3(0.169, 0.325, 0.4), vec3(0.439, 0.502, 0.455), min(0.5, wm.g * 1.4));
-          float dn = texture2D(detailMap, vUv * 140.0).r * 1.5;
-          diffuseColor.rgb *= mix(texelColor.rgb * mix(1.0, dn, 0.3), wcol, wa);`)
-        .replace("#include <specularmap_fragment>", "float specularStrength = wa * 0.6;")
+          float wa = smoothstep(0.45, 0.62, wm.r), mf = 0.0;
+          vec2 wxz = vec2(vUv.x, 1.0 - vUv.y) * ${G.size.toFixed(1)};
+          ${GD ? `
+          texelColor.rgb = clamp(max(texelColor.rgb * tGain + tOff, texelColor.rgb * vec3(0.6, 0.62, 0.5)), 0.0, 1.0);
+          vec2 muv = (vUv - midBox.xy) / midBox.zw;
+          mf = clamp(min(min(muv.x, 1.0 - muv.x), min(muv.y, 1.0 - muv.y)) / 0.05, 0.0, 1.0);
+          texelColor.rgb = mix(texelColor.rgb, pow(mapTexelToLinear2(texture2D(midMap, muv)).rgb, vec3(1.0 / 2.2)), mf);
+          wa = mix(wa, smoothstep(0.35, 0.65, texture2D(midMask, muv).r), mf);` : ""}
+          vec3 lc = pow(texelColor.rgb, vec3(2.2));
+          ${GD ? "lc = surfaceDetail(lc, wxz, 0.45 + 0.4 * mf);" : "lc *= mix(1.0, texture2D(detailMap, vUv * 140.0).r * 1.5, 0.3);"}
+          // Bay water: silty green-grey, paler over the shallows, wind streaks and chop, sky mirrored at low angles
+          vec3 wcol = pow(mix(vec3(0.19, 0.30, 0.325), vec3(0.42, 0.47, 0.41), min(0.5, wm.g * 1.4)), vec3(2.2)) * (0.35 + 0.65 * clamp(dot(uSkyHor, vec3(0.6)), 0.05, 1.0));
+          vec2 w1 = wxz * vec2(1.0, 0.45), dr = vec2(uWaterT * 0.8, uWaterT * 0.5);
+          float chop = texture2D(detailMap, w1 / 46.0 + dr / 46.0).r + texture2D(detailMap, w1.yx / 19.0 - dr / 30.0).r + texture2D(detailMap, w1 / 730.0).r - 1.98;
+          float cosv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+          float fres = 0.02 + 0.75 * pow(1.0 - cosv, 4.0) * (0.8 + 0.5 * chop);
+          waterLit = mix(wcol * (1.0 + 0.8 * chop), uSkyHor * (0.8 + 0.35 * chop), clamp(fres, 0.0, 1.0)) * wa;
+          diffuseColor.rgb *= lc * (1.0 - wa);`)
+        .replace("#include <specularmap_fragment>", "float specularStrength = wa * 0.5 * smoothstep(0.0, 0.55, chop);")
+        .replace("void main() {", "vec3 waterLit = vec3(0.0);\n" + (GD ? "vec4 mapTexelToLinear2(vec4 c){ return sRGBToLinear(c); }\n" : "") + "void main() {")
+        .replace("#include <tonemapping_fragment>", "gl_FragColor.rgb += waterLit;\n#include <tonemapping_fragment>")
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-          totalEmissiveRadiance *= (1.0 - wa) * (0.2 + texture2D(lightPat, vUv * ${(G.size / 600).toFixed(1)}).rgb * 24.0 * smoothstep(0.3, 0.6, dot(texelColor.rgb, vec3(0.3, 0.5, 0.2))));`);
+          totalEmissiveRadiance *= 4.0 * (1.0 - wa) * smoothstep(0.5, 0.85, wm.g) * pow(vec3(1.0) * (0.2 + texture2D(lightPat, vUv * ${(G.size / 600).toFixed(1)}).rgb * 24.0 * smoothstep(0.3, 0.6, dot(texelColor.rgb, vec3(0.3, 0.5, 0.2)))), vec3(2.2));`);
     };
     return mat;
   }
@@ -434,10 +462,12 @@ class World {
     const skg = new T.BufferGeometry(); skg.setAttribute("position", new T.Float32BufferAttribute(sk, 3)); skg.computeVertexNormals();
     g.add(new T.Mesh(skg, new T.MeshLambertMaterial({ color: 0x8a857a, side: T.DoubleSide })));
     }
-    // runways
+    // runways: the photo carries the pavement and its rubber; without it, plain asphalt and painted-on rubber
+    const PH = Ground.ready && Wd.APT;
     const asphalt = tex(noiseCanvas(256, 78, 34, 3), true);
     const rwMat = new T.MeshLambertMaterial({ color: 0xffffff, map: asphalt });
     const markMat = new T.MeshLambertMaterial({ color: 0xf2f2ee, side: T.DoubleSide });
+    if (PH) AirportOSM.wearPaint(markMat);
     const rubberMat = new T.MeshLambertMaterial({ color: 0x1d1e20, transparent: true, opacity: 0.55, depthWrite: false, side: T.DoubleSide });
     const mk = [], rub = [];
     // quads in runway-local coords (u along runway from its threshold, v to the right), mapped to airport frame
@@ -457,7 +487,7 @@ class World {
       if (r.dir === "a") { m.scale.set(L, 1, w); m.position.set(r.a + L / 2, Y + 0.04, r.l); }
       else { m.scale.set(w, 1, L); m.position.set(r.a, Y + 0.04 + (r.id === "01R" ? 0.005 : 0.01), r.l + L / 2); }
       const uvA = geo.attributes.uv; for (let i = 0; i < uvA.count; i++) uvA.setXY(i, uvA.getX(i) * (r.dir === "a" ? L : w) / 40, uvA.getY(i) * (r.dir === "a" ? w : L) / 40);
-      g.add(m);
+      if (!PH) g.add(m);
       const y = Y + 0.09;
       for (const end of [0, 1]) {
         // end 0: landing threshold at u=0 heading +u; end 1: reciprocal
@@ -473,7 +503,7 @@ class World {
         const tdz = [[152, 3], [457, 2], [610, 2], [762, 1], [914, 1]];
         if (r.main || r.id === "28R") for (const [u0, nb] of tdz) for (const s of [-1, 1]) for (let b = 0; b < nb; b++) { const v0 = 10.7 + b * 3.3; qq(mk, u0, s > 0 ? v0 : -v0 - 1.8, u0 + 22.9, s > 0 ? v0 + 1.8 : -v0); }
         // rubber
-        for (let i = 0; i < 6; i++) qq(rub, 250 + i * 60 + rnd() * 30, -9 + rnd() * 3, 330 + i * 70 + rnd() * 40, 9 - rnd() * 3);
+        if (!PH) for (let i = 0; i < 6; i++) qq(rub, 250 + i * 60 + rnd() * 30, -9 + rnd() * 3, 330 + i * 70 + rnd() * 40, 9 - rnd() * 3);
         decals.push({ r, end, text: end ? r.rec : r.id, u: U(6 + 45.7 + 12), dirSign: end ? -1 : 1 });
       }
       // edge stripes
@@ -494,6 +524,7 @@ class World {
       const t = tex(cv); t.anisotropy = 8;
       const geo = new T.PlaneGeometry(22, 36); geo.rotateX(-Math.PI / 2);
       const m = new T.Mesh(geo, new T.MeshLambertMaterial({ map: t, transparent: true, depthWrite: false }));
+      if (PH) AirportOSM.wearPaint(m.material);
       const r = d.r, u = d.u + d.dirSign * 15;
       // plane's local -z (canvas top) must point along landing direction
       const along = d.dirSign;
@@ -522,17 +553,7 @@ class World {
     q.set(0, 0, 0, 1);
     g.add(fus, wing);
     }
-    // approach light piers (28L, 28R)
-    const pole = new T.InstancedMesh(new T.BoxGeometry(0.35, 1, 0.35).translate(0, 0.5, 0), new T.MeshLambertMaterial({ color: 0x4a4c50 }), 120);
-    let pc = 0;
-    const M = new T.Matrix4(), q = new T.Quaternion(), s = new T.Vector3(), p = new T.Vector3();
-    for (const r of Wd.RUNWAYS.filter((r) => r.main || r.id === "28R")) for (let k = 1; k <= 24; k++) {
-      const lo = r.l, a = r.a - 30.48 * k;
-      if (a > -150) continue;
-      M.compose(p.set(a, -1, lo), q, s.set(1, Y + 1.3, 1)); pole.setMatrixAt(pc++, M);
-      M.compose(p.set(a, Y + 0.2, lo), q, s.set(0.4, 0.25, k === 10 ? 30 : 5)); pole.setMatrixAt(pc++, M);
-    }
-    pole.count = pc; g.add(pole);
+    g.add(Pier.build());                         // approach light piers (props.js)
   }
 
   buildAirportLights() {
@@ -555,10 +576,19 @@ class World {
       const lo = r.l;
       for (let k = 1; k <= 24; k++) {
         const a = r.a - 30.48 * k;
-        for (const v of [-2.1, -1.05, 0, 1.05, 2.1]) L.add(a, Y + 0.2, lo + v, W, 3.2);
-        if (k === 10) for (let v = -15; v <= 15.1; v += 1.5) if (Math.abs(v) > 2.5) L.add(a, Y + 0.2, lo + v, W, 3.2);
-        if (k <= 9 && r.main) for (const v of [-11, -10, -9, 9, 10, 11]) L.add(a, Y + 0.2, lo + v, RED, 2.6);
-        if (k >= 11) this.flash.push([a, Y + 0.6, lo, (24 - k) / 14]);
+        const y = k > 3 ? Pier.LAMP : Y + 0.2, cat2 = !r.main;                // on the piers over the water, else flush in the overrun
+        if (!cat2) {                                                          // 28L: MALSF, bars every 200 ft out to 1400 ft
+          if (k % 2 || k > 14) continue;
+          for (const v of [-2.1, -1.05, 0, 1.05, 2.1]) L.add(a, y, lo + v, W, 3.2);
+          if (k === 10) for (const s of [-1, 1]) for (const v of [8, 9.05, 10.1, 11.15, 12.2]) L.add(a, y, lo + s * v, W, 3.2);
+          if (k >= 10) this.flash.push([a, y + 0.4, lo, (14 - k) / 14]);
+        } else {                                                              // 28R: ALSF-2, bars every 100 ft out to 2400 ft, red side rows inside 1000 ft
+          for (const v of [-2.1, -1.05, 0, 1.05, 2.1]) L.add(a, y, lo + v, W, 3.2);
+          if (k === 10) for (let v = -15; v <= 15.1; v += 1.5) if (Math.abs(v) > 2.5) L.add(a, y, lo + v, W, 3.2);
+          if (k === 5) for (const s of [-1, 1]) for (const v of [4.6, 5.65, 6.7, 7.75]) L.add(a, y, lo + s * v, W, 3.2);
+          if (k <= 9) for (const v of [-12.2, -11.2, -10.2, 10.2, 11.2, 12.2]) L.add(a, y, lo + v, RED, 2.6);
+          if (k >= 10) this.flash.push([a, y + 0.4, lo, (24 - k) / 14]);
+        }
       }
     }
     // taxiway edge lights, apron floods, tower beacon
@@ -629,7 +659,7 @@ class World {
     for (let n = 0; n < 42000; n++) {
       const s = sample(); if (!s) continue;
       const h = Wd.gridHeight(s[0], s[1]);
-      L.add(s[0], Math.max(h, 1) + 4, s[1], cols[(rnd() * cols.length) | 0], 3 + rnd() * 4);
+      L.add(s[0], Math.max(h, 1) + (Ground.inMid(s[0], s[1]) ? 9 : 4), s[1], cols[(rnd() * cols.length) | 0], 3 + rnd() * 4);
     }
     // highways (dense light strings)
     const HWY = [[[37.775, -122.405], [37.735, -122.402], [37.69, -122.398], [37.655, -122.405], [37.632, -122.398], [37.598, -122.373], [37.578, -122.338], [37.56, -122.31], [37.52, -122.262], [37.48, -122.21], [37.44, -122.14], [37.40, -122.07], [37.37, -121.97]],
@@ -650,7 +680,7 @@ class World {
     // buildings
     for (let n = 0; n < 7000; n++) {
       const s = sample(); if (!s) continue;
-      if (sky && sky.blocked(s[0], s[1])) continue;
+      if (Ground.inMid(s[0], s[1]) || (sky && sky.blocked(s[0], s[1]))) continue;
       const h = Math.max(Wd.gridHeight(s[0], s[1]), 0.5);
       B.push([s[0], h, s[1], 14 + rnd() * 26, 5 + rnd() * (8 + s[2] * 12), 14 + rnd() * 26, rnd() * Math.PI]);
     }
@@ -770,9 +800,9 @@ class World {
   setEnv(time, weather) {
     this.time = time; this.weather = weather;
     const P = {
-      day: { sunE: 32, sunA: 200, zen: 0x2d68b8, hor: 0xb8d0e6, ground: 0x8a9298, sun: 0xfff3e0, sunI: 1.05, hs: 0xc2d6f2, hg: 0x6a6650, hI: 0.55, fog: 0xbfd2e3, night: 0, lights: 0.25, city: 0, size: 0.00012, haze: 0.6, water: 0x2b5366 },
-      golden: { sunE: 4, sunA: 238, zen: 0x2f4f8f, hor: 0xf0b07a, ground: 0x6d5f5a, sun: 0xffaa66, sunI: 0.95, hs: 0x93a3cf, hg: 0x5a4636, hI: 0.5, fog: 0xd8aa86, night: 0.05, lights: 0.55, city: 0.35, size: 0.00025, haze: 1.6, water: 0x3e5466 },
-      night: { sunE: -25, sunA: 250, zen: 0x040917, hor: 0x18213a, ground: 0x0a0d14, sun: 0x8fa0c8, sunI: 0.14, hs: 0x3a4a70, hg: 0x101010, hI: 0.16, fog: 0x0e1527, night: 1, lights: 1, city: 1, size: 0.00012, haze: 0.2, water: 0x0b1622 },
+      day: { sunE: 32, sunA: 200, zen: 0x2d68b8, hor: 0xb8d0e6, ground: 0x8a9298, sun: 0xfff3e0, sunI: 1.75, exp: 0.8, hs: 0xc2d6f2, hg: 0x6a6650, hI: 0.62, fog: 0xbfd2e3, night: 0, lights: 0.25, city: 0, size: 0.00012, haze: 0.6, water: 0x2b5366 },
+      golden: { sunE: 4, sunA: 238, zen: 0x2f4f8f, hor: 0xf0b07a, ground: 0x6d5f5a, sun: 0xffaa66, sunI: 3.6, exp: 1.15, hs: 0xb0b0c4, hg: 0x6a5646, hI: 1.15, fog: 0xd8aa86, night: 0.05, lights: 0.55, city: 0.35, size: 0.00025, haze: 1.6, water: 0x3e5466 },
+      night: { sunE: -25, sunA: 250, zen: 0x040917, hor: 0x18213a, ground: 0x0a0d14, sun: 0x8fa0c8, sunI: 0.07, exp: 1, hs: 0x3a4a70, hg: 0x101010, hI: 0.2, fog: 0x0e1527, night: 1, lights: 1, city: 1, size: 0.00012, haze: 0.2, water: 0x0b1622 },
     }[time];
     this.P = P;
     const d2r = Math.PI / 180;
@@ -785,16 +815,21 @@ class World {
     this.starMat.uniforms.uAlpha.value = P.night;
     const lightDir = time === "night" ? md : sd;
     this.lightDir = lightDir;
-    this.sun.color.set(P.sun); this.sun.intensity = P.sunI;
-    this.hemi.color.set(P.hs); this.hemi.groundColor.set(P.hg); this.hemi.intensity = P.hI;
-    this.farWater.material.color.set(P.water);
+    const li = (c, h) => c.set(h).convertSRGBToLinear();
+    li(this.sun.color, P.sun); li(this.hemi.color, P.hs); li(this.hemi.groundColor, P.hg);
+    this.sun.intensity = P.sunI; this.hemi.intensity = P.hI; this.exposure = P.exp;
+    li(this.farWater.material.color, P.water); li(this.farWater.material.specular, 0x334455);
+    const hz = new T.Color(P.hor).lerp(new T.Color(P.zen), time === "day" ? 0 : 0.45).convertSRGBToLinear(); Ground.setNight(time === "night" ? 1 : time === "golden" ? 0.35 : 0); this.uSkyHor.value.set(hz.r, hz.g, hz.b).multiplyScalar(0.85);
+    Jets.setSky(hz, new T.Color(P.zen).convertSRGBToLinear(), time === "night" ? 1 : time === "golden" ? 0.6 : 0);
+    const ac = this.airport.localToWorld(new T.Vector3(2350, 0, 0)); this.sun.target.position.copy(ac); this.sun.position.copy(ac).addScaledVector(lightDir, 6000);
+    this.sun.shadow.needsUpdate = true;
     this.baseFog = new T.Color(P.fog);
     this.cityLights.visible = this.winLights.visible = P.city > 0;
-    this.terrainMat.specular.set(time === "night" ? 0x222630 : time === "golden" ? 0xffc8a0 : 0x8899aa);
-    this.terrainMat.emissive.set(time === "night" ? 0xc8c0b8 : time === "golden" ? 0x1a1814 : 0x000000);
+    li(this.terrainMat.specular, time === "night" ? 0x222630 : time === "golden" ? 0xffc8a0 : 0x8899aa);
+    li(this.terrainMat.emissive, time === "night" ? 0xc8c0b8 : time === "golden" ? 0x1a1814 : 0x000000);
     if (this.floodPts) this.floodPts.visible = time !== "day";
     if (this.obstPts) this.obstPts.visible = time !== "day";
-    for (const [m, n, gd] of this.aptNight || []) m.emissive.setScalar(time === "night" ? n : time === "golden" ? gd : 0);
+    for (const [m, n, gd] of this.aptNight || []) m.emissive.setScalar(Math.pow(time === "night" ? n : time === "golden" ? gd : 0, 2.2));
     // weather
     const ml = weather === "marine";
     this.cloudTop.visible = this.cloudBase.visible = ml;
@@ -802,8 +837,9 @@ class World {
     this.visClear = weather === "haze" ? 9000 : time === "night" ? 60000 : 55000;
     if (ml) {
       u.uHorizon.value.lerp(new T.Color(0xc0c6cc), 0.2);
-      this.cloudTop.material.color.set(time === "night" ? 0x2a3040 : time === "golden" ? 0xffd2b0 : 0xffffff);
-      this.cloudBase.material.color.set(time === "night" ? 0x10141c : 0x9aa2a9);
+      li(this.cloudTop.material.color, time === "night" ? 0x2a3040 : time === "golden" ? 0xffd2b0 : 0xffffff);
+      li(this.cloudBase.material.color, time === "night" ? 0x10141c : 0x9aa2a9);
+      const cb = this.cloudBase.material; cb.emissive.copy(cb.color).multiplyScalar(0.55); cb.color.multiplyScalar(0.15);   // lit through from above, not by the ground
     }
   }
   // per frame
@@ -811,9 +847,9 @@ class World {
     this.t += dt;
     const cp = cam.position;
     if (this.skyline) this.skyline.update(cp);
-    if (root.AirportOSM) AirportOSM.update(cp);
+    Jets.update(cp); Pier.update(cp);
     this.sky.position.copy(cp); this.stars.position.copy(cp);
-    this.sun.position.copy(cp).addScaledVector(this.lightDir, 5000); this.sun.target.position.copy(cp);
+    Ground.update(cp); this.uWaterT.value = this.t;
     // fog / visibility with marine layer
     let vis = this.visClear, fogCol = this.baseFog.clone(), sunScale = 1;
     const P = this.P;
@@ -825,17 +861,25 @@ class World {
       this.cloudTop.position.set(cp.x - (cp.x % 4285), L.top, cp.z - (cp.z % 4285));
       this.cloudBase.position.set(cp.x - (cp.x % 4285), L.base, cp.z - (cp.z % 4285));
       this.cloudTex.offset.set(this.t * 0.0004, 0);
+      this.cloudTop.visible = cp.y > L.base; this.cloudBase.visible = cp.y < L.top;
     }
     this.sun.intensity = P.sunI * sunScale;
     this.hemi.intensity = P.hI * (this.layer && cp.y < this.layer.top ? 1.15 : 1);
     const dens = 1.9 / vis;
     this.scene.fog.density = dens; this.scene.fog.color.copy(fogCol);
     this.fogColor = fogCol;
+    const su = this.skyMat.uniforms, under = !!this.layer && cp.y < this.layer.top;
+    su.uFogCol.value.copy(fogCol); su.uAir.value = this.weather === "haze" ? 0.11 : this.layer ? 0.02 : 0.008; su.uDeck.value = under ? 0.93 : 0;
     // lights
     const px = Math.min(window.devicePixelRatio || 1, 2);
     for (const m of this.lightMats.concat([this.flashMat, this.papiMat])) { m.uniforms.uFog.value = dens; m.uniforms.uPx.value = px; }
     this.starMat.uniforms.uPx.value = px;
-    this.rwyLights.material.uniforms.uIntensity.value = P.lights;
+    // runway and approach lights are off in clear daylight, and turned up by the tower in haze or under the marine layer;
+    // daylight leaves no halo round a lamp
+    const low = this.weather !== "clear", lit = this.time === "day" ? (low ? 0.85 : 0) : P.lights, glow = this.time === "day" ? 0.3 : this.time === "golden" ? 0.6 : 1;
+    this.rwyLights.visible = this.flashPts.visible = lit > 0;
+    for (const m of [this.rwyLights.material, this.flashMat, this.papiMat]) m.uniforms.uGlow.value = glow;
+    this.rwyLights.material.uniforms.uIntensity.value = lit;
     for (const m of [this.cityLights, this.winLights, this.bridgeLights]) m.material.uniforms.uIntensity.value = P.city;
     this.bridgeLights.visible = P.city > 0;
     this.papiMat.uniforms.uIntensity.value = Math.max(0.8, P.lights);
@@ -843,7 +887,7 @@ class World {
     const ph = (this.t * 2) % 1, ca = this.flashPts.geometry.attributes.color;
     for (let i = 0; i < this.flash.length; i++) { const on = Math.abs(ph - this.flash[i][3] * 0.6) < 0.035 ? 1 : 0; ca.setXYZ(i, on, on, on); }
     ca.needsUpdate = true;
-    this.flashMat.uniforms.uIntensity.value = P.lights > 0.3 ? 1.4 : 0.8;
+    this.flashMat.uniforms.uIntensity.value = 1.4;
     // PAPI colours from eye position
     const er = Wd.toRw(cp.x, cp.z), pa = this.papiPts.geometry.attributes.color;
     this.papi.forEach((p, i) => {

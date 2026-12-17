@@ -194,14 +194,15 @@ def wheel(wh, side):
         return lambda o, y, z=0.0, rz=0.0: M @ M_at(side * (o - o0) * CM, (y - y0) * CM, proud + z, rz=side * R(rz))
     def legend(at, marks):                                 # legends as plain white marks
         for o, y, w, rz in marks: wh.add(g_quad(w * CM, 0.0022, at(o, y, 0.0003, rz)), "knob_white")
-    # outboard: two pitch-trim switches, a small button, the red disconnect button in its collar
+    # outboard: the split pitch-trim switch (two caps side by side, level with each other: both halves must be pushed
+    # together), a small button, the red disconnect button in its collar
     at = pod(out, TRIM_POD, 16.8, 6.5, 0.0035, 0.012)
-    for o, y in ((17.3, 8.3), (15.85, 8.5)):
-        wh.add(g_box(0.0130, 0.0135, 0.011, at(o, y, 0.004, 5) @ Matrix.Rotation(R(-14), 4, "X"), bev=0.002, seg=1), "key_cap")
+    for o in (17.3, 15.85):
+        wh.add(g_box(0.0130, 0.0135, 0.011, at(o, 8.4, 0.004) @ Matrix.Rotation(R(-14), 4, "X"), bev=0.002, seg=1), "key_cap")
     wh.add(g_cyl(0.0040, 0.0036, 0.005, at(18.55, 9.0, 0.002), seg=10), "knob_black")
     wh.add(g_cyl(0.0088, 0.0080, 0.003, at(17.7, 5.0, 0.001), seg=18), "knob_black")
     wh.add(g_cyl(0.0056, 0.0050, 0.006, at(17.7, 5.0, 0.004), seg=18, bev=0.0012), "switch_red")
-    legend(at, ((15.75, 9.42, 0.8, 4), (14.75, 9.38, 0.45, 4), (17.35, 7.2, 0.8, 5), (16.25, 7.3, 0.45, 5), (18.95, 4.9, 0.85, 80), (18.0, 3.55, 0.8, -15)))
+    legend(at, ((15.75, 9.4, 0.8, 0), (14.75, 9.4, 0.45, 0), (17.35, 7.25, 0.8, 0), (16.25, 7.25, 0.45, 0), (18.95, 4.9, 0.85, 80), (18.0, 3.55, 0.8, -15)))
     # push-to-talk rocker and its legends on the web under the head
     wh.add(g_box(0.008, 0.016, 0.012, M_at(side * 0.1295, 0.027, (A - 0.9) * CM, rz=side * R(-12)), bev=0.002, seg=1), "knob_black")
     for o, y, w in ((15.3, 1.95, 0.5), (14.8, 1.55, 0.7)): wh.add(g_quad(w * CM, 0.002, M_at(side * o * CM, y * CM, (A - 0.7) * CM + 0.0003, rz=side * R(-8))), "knob_white")

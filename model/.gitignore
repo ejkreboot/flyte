@@ -3,3 +3,6 @@ dem/
 ortho/
 osm/
 voice/
+materials/
+gen/
+__pycache__/
